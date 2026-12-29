@@ -1,0 +1,68 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions && ruff format --check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions
+      - run: python install_extensions.py
+      - run: docker compose -f tests/services.yml up -d --wait
+      - run: pytest
+      # As root each person gets an own system user, as in the containers. This limit only works then.
+      - run: sudo env "PATH=$PATH" python -m pytest tests/test_notebooks.py -k shared_memory
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: df -h /
+      - run: docker compose up -d --wait
+      - run: df -h / && docker system df && docker images && docker stats --no-stream
+      - run: curl --fail --silent http://localhost:8080/api/status | grep '"setup_needed":true'
+      - run: python3 tests/closed_notebooks.py
+      - run: python3 tests/closed_apps.py
+
+  # Podman is a free alternative to Docker Desktop.
+  podman:
+    runs-on: ubuntu-latest
+    env:
+      LAKEDOJO_NOTEBOOKS: python
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          podman --version
+          docker compose version
+          sudo systemctl stop docker docker.socket
+          systemctl --user start podman.socket
+          echo "DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock" >> "$GITHUB_ENV"
+      - run: docker compose up -d --wait
+      - run: python3 tests/closed_notebooks.py
+      - run: python3 tests/closed_apps.py
+      - if: failure()
+        run: |
+          df -h /
+          docker compose ps -a
+          docker inspect lakedojo-app-1 --format '{{json .State}}'
+          docker compose logs --timestamps --tail 60
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.0 git /repo

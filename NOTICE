@@ -1,0 +1,19 @@
+LakeDojo
+Copyright 2026 the LakeDojo authors
+
+This product is licensed under the Apache License, Version 2.0. See LICENSE.
+
+It includes:
+
+- Shapes and names of countries made from Natural Earth (https://www.naturalearthdata.com), which is in the
+  public domain: web/src/world.json and notebooks/in_app/maps.json
+- Letters in the logo drawn from the typeface Inter (https://rsms.me/inter), Copyright 2016 The Inter Project
+  Authors, SIL Open Font License 1.1: brand/ and web/public/brand/
+
+The names LakeDojo and Shifu and the pictures in brand/ and web/public/brand/ identify this project. As
+section 6 of the license says, it gives no right to use them as the name or logo of something else.
+
+The packages, images and extensions that the installation downloads are not part of this repository. They
+have licenses of their own: mostly MIT, BSD, Apache 2.0 and PSF. psycopg is under LGPL 3.0, and certifi and the crate
+option-ext under MPL 2.0. LakeDojo uses them without changes, except the crate evcxr
+(Apache 2.0): the build changes a few lines of its src/eval_context.rs, see notebooks/rust/runner/evcxr.sed.

@@ -1,0 +1,31 @@
+# What the server tests need. The key below is a throwaway test value.
+name: lakedojo-test
+
+services:
+  database:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: lakedojo
+      POSTGRES_DB: lakedojo_test
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lakedojo"]
+      interval: 2s
+      retries: 30
+
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    command: mini -dir=/data -s3.config=/storage.json -tableBucket=lake -bucket=files
+    configs: [{ source: storage, target: /storage.json }]
+    ports: ["127.0.0.1:58333:8333", "127.0.0.1:58181:8181"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8181/v1/config"]
+      interval: 2s
+      retries: 30
+
+configs:
+  storage:
+    content: |
+      {"identities": [{"name": "test", "actions": ["Admin", "Read", "Write", "List", "Tagging"],
+        "credentials": [{"accessKey": "lakedojo", "secretKey": "test-only-secret"}]}]}

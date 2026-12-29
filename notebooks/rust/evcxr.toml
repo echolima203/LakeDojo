@@ -1,0 +1,17 @@
+# What a Rust cell can use. Cells are compiled without a network, so this is all there is.
+[evcxr]
+offline_mode = true
+preserve_vars_on_panic = true
+opt_level = "1"
+
+[dependencies]
+lakedojo = { path = "/opt/rust/lakedojo" }
+chrono = "0.4"
+itertools = "0.16"
+ndarray = "0.17"
+plotters = { version = "0.3", default-features = false, features = ["svg_backend", "all_series", "all_elements", "full_palette"] }
+rand = "0.10"
+rayon = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

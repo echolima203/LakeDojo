@@ -1,0 +1,15 @@
+# Microsoft's emulator of Azure's storage (MIT licence), for tests/test_storage.py. The tests of
+# Azure are skipped without it.
+#
+#   docker compose -f tests/azure.yml up -d --wait
+name: lakedojo-azure
+
+services:
+  azure:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    command: azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+    ports: ["127.0.0.1:51000:10000"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "10000"]
+      interval: 2s
+      retries: 30

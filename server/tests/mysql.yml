@@ -1,0 +1,26 @@
+# MySQL and MariaDB for tests/test_mysql.py, which is skipped without them.
+#
+#   docker compose -f tests/mysql.yml up -d --wait
+#
+# The password is a throwaway test value.
+name: lakedojo-mysql
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: Test-only-1
+    ports: ["127.0.0.1:53306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h127.0.0.1", "-uroot", "-pTest-only-1"]
+      interval: 3s
+      retries: 40
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: Test-only-1
+    ports: ["127.0.0.1:53307:3306"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40

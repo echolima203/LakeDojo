@@ -1,0 +1,7 @@
+# For the "secrets" check: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.0 git /repo
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The public key of Azurite, Microsoft's storage emulator. It is the same for everyone."
+regexes = ['''Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq''']

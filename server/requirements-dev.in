@@ -1,0 +1,8 @@
+-r requirements.txt
+-r ../notebooks/requirements.txt
+-r ../notebooks/apps-requirements.txt
+httpx
+pip
+pytest
+ruff
+nbformat

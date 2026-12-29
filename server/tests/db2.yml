@@ -1,0 +1,22 @@
+# A Db2 server for tests/test_db2.py. It is optional, because IBM's licence is yours to accept:
+# https://www.ibm.com/support/customer/csol/terms/?id=L-YHPN-J8XFBH
+# The free Community edition is large, and the first start takes a few minutes.
+#
+#   LICENSE=accept docker compose -f tests/db2.yml up -d
+#   docker compose -f tests/db2.yml exec db2 bash -c 'useradd reader; echo "reader:Reader-only-1" | chpasswd'
+#
+# The passwords are throwaway test values.
+name: lakedojo-db2
+
+services:
+  db2:
+    image: icr.io/db2_community/db2:latest
+    platform: linux/amd64
+    privileged: true
+    environment:
+      LICENSE: ${LICENSE:?read the top of this file first}
+      DB2INST1_PASSWORD: Test-only-1
+      DBNAME: testdb
+      ARCHIVE_LOGS: "false"
+      AUTOCONFIG: "false"
+    ports: ["127.0.0.1:50000:50000"]

@@ -1,0 +1,14 @@
+[package]
+name = "lakedojo-rust"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+ariadne = "0.6"
+evcxr = "=0.23.0"
+serde_json = "1"
+
+[profile.release]
+strip = true

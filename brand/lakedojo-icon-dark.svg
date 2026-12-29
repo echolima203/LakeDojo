@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="40 10 560 560" width="560" height="560">
+  <title>LakeDojo</title>
+  <desc>Enso circle with lake ripples and red sun dot, LakeDojo wordmark</desc>
+  <!-- Enso brush circle -->
+  <path fill="#FFFFFF" d="M 488 104
+    C 408 40, 292 30, 202 76
+    C 104 126, 58 232, 78 336
+    C 98 440, 178 514, 284 530
+    C 392 546, 492 484, 532 388
+    C 556 330, 556 266, 534 208
+    C 524 182, 510 158, 492 138
+    C 510 178, 516 224, 508 270
+    C 492 362, 420 434, 330 452
+    C 238 470, 148 424, 112 340
+    C 78 260, 102 168, 168 114
+    C 238 58, 340 50, 424 76
+    C 448 84, 470 94, 488 104 Z"/>
+  <!-- Ripples: open arcs -->
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+    <path stroke-width="8" d="M 178 386 C 230 344, 386 344, 440 386"/>
+    <path stroke-width="8" d="M 178 386 C 230 424, 386 424, 440 386"/>
+    <path stroke-width="7" d="M 216 386 C 256 356, 362 356, 402 386"/>
+    <path stroke-width="7" d="M 216 386 C 256 414, 362 414, 402 386"/>
+    <path stroke-width="6" d="M 254 386 C 282 366, 336 366, 364 386"/>
+    <path stroke-width="6" d="M 254 386 C 282 404, 336 404, 364 386"/>
+  </g>
+  <circle cx="528" cy="116" r="36" fill="#E63329"/>
+</svg>

@@ -1,0 +1,22 @@
+# A SQL Server for tests/test_sql_server.py. It is optional, because Microsoft's licence is
+# yours to accept: https://go.microsoft.com/fwlink/?linkid=857698
+# The free Developer edition is for development and tests only, not for real data.
+#
+#   ACCEPT_EULA=Y docker compose -f tests/sql_server.yml up -d --wait
+#
+# The password is a throwaway test value.
+name: lakedojo-sql-server
+
+services:
+  sql-server:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: ${ACCEPT_EULA:?read the top of this file first}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Test-only-1
+    ports: ["127.0.0.1:51433:1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -U sa -P Test-only-1 -Q 'SELECT 1'"]
+      interval: 3s
+      retries: 40

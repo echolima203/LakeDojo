@@ -1,0 +1,22 @@
+azure-storage-blob
+anthropic
+argon2-cffi
+boto3
+cryptography
+dulwich
+duckdb==2.0.1
+numpy  # DuckDB needs it for functions in Python, such as the one behind ai_query
+fastapi
+httpx2
+oracledb==26.2.0
+packaging
+psycopg[binary,pool]
+pyarrow<27
+python-calamine
+python-pptx
+pyhdb-rs==0.7.0
+PyMySQL==1.2.4
+python-tds==1.17.1
+tzdata
+uvicorn
+websockets

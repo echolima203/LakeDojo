@@ -1,0 +1,19 @@
+# The tools that run notebooks
+ipykernel
+jupyter_client
+matplotlib-inline
+# Plotly asks for it before it shows a figure
+nbformat
+
+# What people can import in a Python cell
+duckdb==2.0.1
+matplotlib
+numpy
+pandas
+plotly
+# Streamlit, for apps, needs an earlier version than 27
+pyarrow<27
+requests
+scikit-learn
+scipy
+seaborn

@@ -1,0 +1,176 @@
+# Starts LakeDojo with one command: docker compose up -d --wait
+name: lakedojo
+
+services:
+  # Makes random passwords on the first start. They never leave this machine.
+  passwords:
+    image: postgres:18-alpine
+    user: root
+    network_mode: none
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        cd /secrets
+        random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+        [ -s db_password ] || random > db_password
+        [ -s storage_key ] || random > storage_key
+        [ -s vault_key ] || random > vault_key
+        cat > storage.json <<END
+        {"identities": [{"name": "lakedojo", "actions": ["Admin", "Read", "Write", "List", "Tagging"],
+          "credentials": [{"accessKey": "lakedojo", "secretKey": "$$(cat storage_key)"}]}]}
+        END
+        chmod 444 db_password storage_key vault_key storage.json
+    volumes:
+      - secrets:/secrets
+
+  database:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    depends_on:
+      passwords: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_USER: lakedojo
+      POSTGRES_DB: lakedojo
+      POSTGRES_PASSWORD_FILE: /secrets/db_password
+    volumes:
+      - database:/var/lib/postgresql
+      - secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lakedojo"]
+      interval: 2s
+      retries: 30
+
+  # Holds the tables and files. Only the other services here can reach it.
+  storage:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    depends_on:
+      passwords: { condition: service_completed_successfully }
+    command: mini -dir=/data -s3.config=/secrets/storage.json -tableBucket=lake -bucket=files -master.telemetry=false
+    volumes:
+      - storage:/data
+      - secrets:/secrets:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8181/v1/config"]
+      interval: 2s
+      retries: 30
+
+  # Runs people's Python and Rust cells. It has no network at all: it can't reach the internet,
+  # the database or the storage. The app talks to it through a file in "notebooks".
+  notebooks:
+    build:
+      context: .
+      target: notebooks
+      args: { NOTEBOOKS: "${LAKEDOJO_NOTEBOOKS:-rust}" }
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # Needed to give each person their own system user, and to stop their code.
+    cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${LAKEDOJO_NOTEBOOK_MEMORY:-4g}
+    pids_limit: 1024
+    environment:
+      LAKEDOJO_NOTEBOOK_USER_MB: ${LAKEDOJO_NOTEBOOK_USER_MB:-2048}
+      # The files that one person's notebooks may keep while they run. All of them share /work below.
+      LAKEDOJO_NOTEBOOK_DISK_MB: ${LAKEDOJO_NOTEBOOK_DISK_MB:-300}
+      LAKEDOJO_PACKAGES_MB: ${LAKEDOJO_PACKAGES_MB:-1024}
+    tmpfs:
+      # Rust cells are compiled here and then run from here, so this must allow exec.
+      - /work:size=1g,mode=0711,exec
+    volumes:
+      - notebooks:/run/lakedojo
+      # What people add with %pip install. The app downloads it, and this is emptied at every start.
+      - packages:/packages
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/lakedojo/notebooks.sock"]
+      interval: 2s
+      retries: 30
+
+  # Runs the apps that people make with Python and web pages. It has no network either. The app
+  # passes on what browsers ask, and answers the SQL of apps, through files in "app-doors".
+  apps:
+    build: { context: ., target: apps }
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # Needed to give each app its own system user, and to stop it.
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${LAKEDOJO_APPS_MEMORY:-3g}
+    pids_limit: 1024
+    environment:
+      LAKEDOJO_APP_MB: ${LAKEDOJO_APP_MB:-1536}
+      # The files that one app may keep and write.
+      LAKEDOJO_APP_DISK_MB: ${LAKEDOJO_APP_DISK_MB:-500}
+      LAKEDOJO_APPS_RUNNING: ${LAKEDOJO_APPS_RUNNING:-8}
+      LAKEDOJO_PACKAGES_MB: ${LAKEDOJO_PACKAGES_MB:-1024}
+    tmpfs:
+      - /work:size=1g,mode=0711
+      - /tmp:size=1g
+    volumes:
+      - app-doors:/run/lakedojo-apps
+      # The packages of apps, and what they keep.
+      - apps:/apps
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/lakedojo-apps/apps.sock"]
+      interval: 2s
+      retries: 30
+
+  app:
+    build: { context: ., target: app }
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      database: { condition: service_healthy }
+      storage: { condition: service_healthy }
+      notebooks: { condition: service_healthy }
+      apps: { condition: service_healthy }
+    environment:
+      LAKEDOJO_DB_HOST: database
+      LAKEDOJO_DB_PASSWORD_FILE: /secrets/db_password
+      LAKEDOJO_S3_HOST: storage:8333
+      LAKEDOJO_S3_SECRET_FILE: /secrets/storage_key
+      LAKEDOJO_VAULT_KEY_FILE: /secrets/vault_key
+      LAKEDOJO_CATALOG_URL: http://storage:8181
+      LAKEDOJO_MAX_UPLOAD_MB: ${LAKEDOJO_MAX_UPLOAD_MB:-1024}
+      LAKEDOJO_QUERY_MINUTES: ${LAKEDOJO_QUERY_MINUTES:-10}
+      LAKEDOJO_JOB_HOURS: ${LAKEDOJO_JOB_HOURS:-24}
+      LAKEDOJO_APP_IDLE_MINUTES: ${LAKEDOJO_APP_IDLE_MINUTES:-30}
+      LAKEDOJO_HTTPS: ${LAKEDOJO_HTTPS:-false}
+      # The address of your own proxy in front of LakeDojo, if there is one. LakeDojo then believes what
+      # it says about where a visitor comes from, which the limits on wrong passwords go by.
+      FORWARDED_ALLOW_IPS: ${LAKEDOJO_PROXY_ADDRESS:-127.0.0.1}
+      # Git folders only read repositories on the public internet. True also allows a Git server
+      # on your own network, and with it every other address there.
+      LAKEDOJO_GIT_ALLOW_INSIDE: ${LAKEDOJO_GIT_ALLOW_INSIDE:-false}
+    # Lets a connection reach a database on this computer, as host.docker.internal.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # Only this computer can open LakeDojo unless you change LAKEDOJO_ADDRESS.
+    ports:
+      - "${LAKEDOJO_ADDRESS:-127.0.0.1}:${LAKEDOJO_PORT:-8080}:8080"
+    volumes:
+      - secrets:/secrets:ro
+      - notebooks:/run/lakedojo
+      - app-doors:/run/lakedojo-apps
+      # For backups outside Docker, set LAKEDOJO_BACKUPS to a folder of this computer.
+      - ${LAKEDOJO_BACKUPS:-backups}:/backups
+    healthcheck:
+      test: ["CMD", "python", "-m", "lakedojo.healthy"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  database:
+  storage:
+  secrets:
+  notebooks:
+  packages:
+  app-doors:
+  apps:
+  backups:

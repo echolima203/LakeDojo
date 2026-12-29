@@ -1,0 +1,28 @@
+# An SAP HANA server for tests/test_hana.py. It is optional, because SAP's licence is yours to accept:
+# https://www.sap.com/docs/download/cmp/2016/06/sap-hana-express-dev-agmt-and-exhibit.pdf
+# The free express edition needs about 8 GB of memory, and the first start takes a few minutes. It is
+# ready when its log says "Startup finished!".
+#
+#   LICENSE=accept docker compose -f tests/hana.yml up -d
+#
+# The password is a throwaway test value.
+name: lakedojo-hana
+
+services:
+  hana:
+    image: saplabs/hanaexpress:2.00.089.06.20261109.1
+    platform: linux/amd64
+    command:
+      - --agree-to-sap-license
+      - --dont-check-system
+      - --dont-check-mount-points
+      - --master-password
+      - Test-only-1
+    environment:
+      LICENSE: ${LICENSE:?read the top of this file first}
+    sysctls:
+      kernel.shmmax: 1073741824
+      kernel.shmmni: 4096
+      kernel.shmall: 8388608
+      net.ipv4.ip_local_port_range: 40000 60999
+    ports: ["127.0.0.1:39041:39041", "127.0.0.1:39017:39017"]

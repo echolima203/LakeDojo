@@ -1,0 +1,7 @@
+# What runs apps, and what they can import next to the packages of notebooks
+-c requirements.txt
+-c ../server/requirements.txt
+fastapi
+plotly
+streamlit>=1.69
+uvicorn

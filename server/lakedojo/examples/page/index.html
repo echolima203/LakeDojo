@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>My page</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>My page</h1>
+    <table>
+      <thead>
+        <tr><th>Day</th><th>Visits</th></tr>
+      </thead>
+      <tbody id="visits"></tbody>
+    </table>
+
+    <h2>Notes</h2>
+    <form id="new">
+      <input name="text" aria-label="Note" maxlength="500" required />
+      <button>Add</button>
+    </form>
+    <ul id="notes"></ul>
+    <script src="page.js"></script>
+  </body>
+</html>

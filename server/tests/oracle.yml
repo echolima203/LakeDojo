@@ -1,0 +1,18 @@
+# An Oracle Database for tests/test_oracle.py. It is optional, because Oracle's licence is
+# yours to accept: https://www.oracle.com/downloads/licenses/oracle-free-license.html
+#
+#   docker compose -f tests/oracle.yml up -d --wait
+#
+# The passwords are throwaway test values.
+name: lakedojo-oracle
+
+services:
+  oracle:
+    image: gvenzl/oracle-free:slim-faststart
+    environment:
+      ORACLE_PASSWORD: Test-only-1
+    ports: ["127.0.0.1:51521:1521"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      retries: 60
