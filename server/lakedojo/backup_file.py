@@ -146,7 +146,7 @@ def _write_database(archive: zipfile.ZipFile, tell: Tell) -> dict:
 
 
 def _write_tables(archive, lake: Lake, schemas: list[str], work: Path, tell: Tell) -> list[dict]:
-    found = [(schema, name) for schema in schemas for name in lake.tables(schema)]
+    found = [(schema, name) for schema in schemas for name in lake.tables(schema, trash=True)]
     written = []
     for number, (schema, name) in enumerate(found):
         tell(f"Saving the table {schema}.{name}", number, len(found))
@@ -331,7 +331,7 @@ def put_back_tables(path: Path, lake: Lake, box: AppBox, tell: Tell) -> None:
             with lake.cursor() as con:
                 lake.replace_table(con, schema, name, f"SELECT * FROM read_parquet({text(str(work))})")
         for schema in lake.schemas():
-            for name in set(lake.tables(schema)) - kept.get(schema, set()):
+            for name in set(lake.tables(schema, trash=True)) - kept.get(schema, set()):
                 lake.drop_table(schema, name)
             if schema not in kept:
                 lake.drop_schema(schema)

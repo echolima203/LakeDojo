@@ -17,11 +17,11 @@ import {
 import { NAME_HINT, NAME_RULES, type Schema, type SchemaDetails, suggestName, useData } from "./data";
 import { type Job, useSchedule } from "./jobs";
 import { DeleteDialog, Dialog, ErrorText, Field, Form } from "./ui";
-import { aboutApi, ApiFields, apiSettings, ApiRequests } from "./web-api";
+import { aboutApi, addressOf, ApiFields, apiSettings, ApiRequests, readAddress } from "./web-api";
 
 type Encryption = "verified" | "required" | "none";
 
-type Kind = "postgresql" | "sqlserver" | "mysql" | "oracle" | "db2" | "hana" | "databricks" | "snowflake" | "bigquery" | "s3" | "azure" | "gcs" | "gdrive" | "sharepoint" | "rest";
+type Kind = "postgresql" | "sqlserver" | "mysql" | "oracle" | "db2" | "hana" | "databricks" | "snowflake" | "bigquery" | "odoo" | "s3" | "azure" | "gcs" | "gdrive" | "sharepoint" | "rest";
 
 type Connection = {
   name: string;
@@ -46,6 +46,7 @@ const KINDS: Record<Kind, string> = {
   databricks: "Databricks",
   snowflake: "Snowflake",
   bigquery: "Google BigQuery",
+  odoo: "Odoo",
   s3: "Amazon S3",
   azure: "Azure Blob Storage",
   gcs: "Google Cloud Storage",
@@ -70,6 +71,8 @@ type Labels = {
   encryptionHint?: string;
   /** It is always reached over HTTPS, so there is no port or encryption to choose. */
   web?: boolean;
+  /** One field for the server, the port and the encryption, with this example in it. */
+  address?: string;
 };
 const DATABASE: Labels = {
   host: "Server",
@@ -97,7 +100,19 @@ const HANA: Labels = {
   databaseOptional: true,
   encryptionHint: "SAP HANA Cloud needs encryption. Your own server may have none.",
 };
-const OWN: Partial<Record<Kind, Labels>> = { oracle: ORACLE, db2: DB2, hana: HANA };
+const ODOO: Labels = {
+  address: "https://mycompany.odoo.com",
+  host: "Address",
+  hostHint: "As your browser shows it when you use Odoo. For an Odoo on the computer that runs LakeDojo, http://host.docker.internal:8069.",
+  database: "Database",
+  databaseHint: "You can leave this empty for Odoo Online, and for Odoo 19 or newer with one database.",
+  databaseOptional: true,
+  username: "User",
+  usernameHint: "The email or name that this user signs in to Odoo with.",
+  password: "API key",
+  passwordHint: "Make one in Odoo, in the preferences of this user under Security. It is stored encrypted, and never shown again.",
+};
+const OWN: Partial<Record<Kind, Labels>> = { oracle: ORACLE, db2: DB2, hana: HANA, odoo: ODOO };
 const DATABRICKS: Labels = {
   host: "Address of the workspace",
   hostHint: "As your browser shows it, such as adb-1234567890.12.azuredatabricks.net.",
@@ -256,15 +271,17 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
       <Form
         submit="Test and save"
         onCancel={() => onDone()}
-        action={async ({ name, port, password, ...values }) => {
-          const fixed = labels.web
-            ? { host: values.host.replace(/^\s*https?:\/\//, "").split("/")[0].trim(), encryption: "verified" }
-            : labels.host
-              ? {}
-              : { host: HOSTS[kind], encryption: "verified" };
+        action={async ({ name, port, password, address, ...values }) => {
+          const fixed = labels.address
+            ? readAddress(address).server
+            : labels.web
+              ? { host: values.host.replace(/^\s*https?:\/\//, "").split("/")[0].trim(), encryption: "verified" }
+              : labels.host
+                ? {}
+                : { host: HOSTS[kind], encryption: "verified" };
           const body = webApi
-            ? apiSettings({ ...values, password })
-            : { ...values, ...fixed, port: Number(port ?? 443), password: connection && !password ? null : password };
+            ? apiSettings({ ...values, address, password })
+            : { port: Number(port ?? 443), ...values, ...fixed, password: connection && !password ? null : password };
           onDone(
             await (connection
               ? api<Connection>(`/connections/${connection.name}`, "PUT", body)
@@ -292,7 +309,21 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
         )}
         {!connection && <Field label="Name" name="name" hint={NAME_HINT} autoComplete="off" required {...NAME_RULES} />}
         {webApi && <ApiFields settings={connection} />}
-        {!webApi && labels.host && (
+        {labels.address && (
+          <Field
+            key={`address ${kind}`}
+            label={labels.host!}
+            name="address"
+            type="url"
+            defaultValue={connection && addressOf({ ...connection, database: "" })}
+            placeholder={labels.address}
+            hint={labels.hostHint}
+            autoComplete="off"
+            maxLength={1000}
+            required
+          />
+        )}
+        {!webApi && labels.host && !labels.address && (
           <>
             <Field
               key={`host ${kind}`}
@@ -352,7 +383,7 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
           required={!connection}
         />
         </>)}
-        {!webApi && labels.host && !labels.web && (
+        {!webApi && labels.host && !labels.web && !labels.address && (
           <label className="field">
             <b>Encryption</b>
             <select key={kind} name="encryption" defaultValue={connection?.encryption ?? (storage ? "verified" : "required")}>

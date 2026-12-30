@@ -112,7 +112,20 @@ export function ErrorText({ children }: { children?: ReactNode }) {
   ) : null;
 }
 
-export function DeleteDialog({ what, path, onDone }: { what: string; path: string; onDone: (deleted: boolean) => void }) {
+/** For what the trash keeps for a while. */
+export const TO_TRASH = "It goes to the trash, where you can restore it for a while.";
+
+export function DeleteDialog({
+  what,
+  path,
+  note = "This can't be undone.",
+  onDone,
+}: {
+  what: string;
+  path: string;
+  note?: string;
+  onDone: (deleted: boolean) => void;
+}) {
   return (
     <Dialog title={`Delete ${what}?`} onClose={() => onDone(false)}>
       <Form
@@ -123,7 +136,7 @@ export function DeleteDialog({ what, path, onDone }: { what: string; path: strin
           onDone(true);
         }}
       >
-        <p>This can't be undone.</p>
+        <p>{note}</p>
       </Form>
     </Dialog>
   );

@@ -163,11 +163,14 @@ class Jobs:
         db.execute(
             """INSERT INTO job_run_steps (run_id, position, kind, name, status)
                SELECT %s, position, coalesce(i.kind, 'query'), coalesce(i.name, s.name), 'waiting'
-               FROM job_steps s LEFT JOIN items i ON i.id = item_id WHERE job_id = %s""",
+               FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
+               WHERE job_id = %s""",
             [run_id, job["id"]],
         )
         steps = db.execute(
-            "SELECT position, item_id, name, version FROM job_steps WHERE job_id = %s ORDER BY position",
+            """SELECT position, i.id AS item_id, s.name, s.version
+               FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
+               WHERE job_id = %s ORDER BY position""",
             [job["id"]],
         ).fetchall()
         # Nobody: the owner has left the workspace. Then the run says so, and does nothing.
@@ -281,7 +284,7 @@ class Jobs:
 
     def _item(self, run: _JobRun, step: dict) -> dict:
         if step["item_id"] is None:
-            raise StepFailed("It was deleted. Change the steps of this job.")
+            raise StepFailed("It was deleted. Put it back from the trash, or change the steps of this job.")
         with self.state.pool.connection() as db:
             try:
                 item = find_item(db, run.owner, step["item_id"], "read")
@@ -401,8 +404,9 @@ JOBS = """
     SELECT j.id, j.name, j.schedule, j.zone, j.paused, j.notify, j.from_git,
         CASE WHEN NOT j.paused THEN j.next_run_at END AS next_run_at,
         (SELECT json_agg(json_build_object(
-                'item_id', item_id, 'name', coalesce(i.name, s.name), 'kind', i.kind) ORDER BY position)
-            FROM job_steps s LEFT JOIN items i ON i.id = item_id WHERE job_id = j.id) AS steps,
+                'item_id', i.id, 'name', coalesce(i.name, s.name), 'kind', i.kind) ORDER BY position)
+            FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
+            WHERE job_id = j.id) AS steps,
         (SELECT row_to_json(r) FROM (SELECT id, status, error, created_at, seconds, scheduled FROM job_runs
             WHERE job_id = j.id ORDER BY created_at DESC LIMIT 1) r) AS last_run
     FROM jobs j WHERE owner_id = %s AND j.workspace_id = %s"""

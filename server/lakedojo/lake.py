@@ -22,6 +22,8 @@ TABLES_BUCKET = "lake"
 RECONNECT_SECONDS = 30 * 60
 OVERLAP_MINUTES = 10
 SAMPLE_ROWS = 100
+# People can't give a table a name that starts with a digit.
+TRASH = "0trash_"
 MAX_CELL = 500
 # When to join the files of a table.
 MANY_FILES = 30
@@ -179,9 +181,21 @@ class Lake:
         )
         return sorted(row[0] for row in found.fetchall())
 
-    def tables(self, schema: str) -> list[str]:
+    def tables(self, schema: str, trash: bool = False) -> list[str]:
+        """With `trash`, also those that are in the trash. See trash.py."""
         found = self.cursor().execute(f"SHOW TABLES FROM lake.{quote(schema)}").fetchall()
-        return sorted(row[0] for row in found)
+        return sorted(row[0] for row in found if trash or not row[0].startswith(TRASH))
+
+    def rename_table(self, schema: str, name: str, new: str) -> None:
+        self.cursor().execute(f"ALTER TABLE lake.{quote(schema)}.{quote(name)} RENAME TO {quote(new)}")
+
+    def engine_columns(self, schema: str, name: str) -> list[tuple[str, str]]:
+        """With the types as DuckDB calls them."""
+        try:
+            found = self.cursor().execute(f"DESCRIBE lake.{quote(schema)}.{quote(name)}").fetchall()
+        except duckdb.CatalogException:
+            return []  # someone has just deleted it
+        return [row[:2] for row in found]
 
     def columns(self, schema: str, name: str) -> list[dict]:
         found = self.cursor().execute(f"DESCRIBE lake.{quote(schema)}.{quote(name)}").fetchall()
@@ -430,7 +444,7 @@ class Lake:
         self.replace_table(self.cursor(), schema, name, f"SELECT * FROM {table} {rows}")
 
     def drop_table(self, schema: str, name: str) -> None:
-        if name not in self.tables(schema):
+        if name not in self.tables(schema, trash=True):
             raise TableMissing("This table does not exist.")
         self.cursor().execute(f"DROP TABLE lake.{quote(schema)}.{quote(name)}")
 

@@ -15,20 +15,21 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from . import ai_query
+from . import ai_query, catalog_sql, dashboard_sharing
 from .access import LEVELS, Access, people_with_access, save_access
 from .api import Db, SignedIn, User, mine, who
 from .app_content import AppContent
-from .catalog import Editor, find_schema
+from .catalog import Editor, find_schema, save_note
 from .connections import remotes_for
 from .dashboard_content import Dashboard
+from .databricks_sql import split
 from .lake import SAMPLE_ROWS, LakeError
 from .lake import quote as quote_name
 from .notebook_cells import Notebook
 from .notebook_file import to_file
 from .notebook_import import NotANotebook, read_notebook
 from .runner import DataError, Stopped, TooBusy
-from .statement import VIEW_KINDS, Statement, understand
+from .statement import VIEW_KINDS, WITHOUT_ENGINE, Statement, understand
 from .views import attach, change, find_view, names_in, refuse_taken
 from .who_changed import noted
 
@@ -100,7 +101,7 @@ ITEMS = """
     JOIN users e ON e.id = i.updated_by
     LEFT JOIN item_access a ON a.item_id = i.id AND a.user_id = %(user)s
     LEFT JOIN item_marks m ON m.item_id = i.id AND m.user_id = %(user)s
-    WHERE i.workspace_id = %(workspace)s
+    WHERE i.workspace_id = %(workspace)s AND i.deleted_at IS NULL
         AND (i.owner_id = %(user)s OR i.everyone IS NOT NULL OR a.level IS NOT NULL)"""
 # "Everyone" is everyone in the workspace. Someone who left it has no way in, whatever was shared with them.
 
@@ -123,7 +124,8 @@ def elsewhere(db: psycopg.Connection, user: dict, item_id: int, kind: str | None
     that a colleague sent doesn't always say."""
     return db.execute(
         """SELECT i.kind, w.name AS workspace FROM items i JOIN workspaces w ON w.id = i.workspace_id
-           WHERE i.id = %(id)s AND coalesce(i.kind = %(kind)s, true) AND role_in(w.id, %(user)s) IS NOT NULL
+           WHERE i.id = %(id)s AND i.deleted_at IS NULL AND coalesce(i.kind = %(kind)s, true)
+               AND role_in(w.id, %(user)s) IS NOT NULL
                AND (i.owner_id = %(user)s OR i.everyone IS NOT NULL OR EXISTS
                    (SELECT FROM item_access WHERE item_id = i.id AND user_id = %(user)s))""",
         who(user, id=item_id, kind=kind),
@@ -195,6 +197,10 @@ def rename_folder(folder_id: int, change: FolderChange, user: User, db: Db):
 def delete_folder(folder_id: int, user: User, db: Db):
     check_folder(db, user, folder_id)
     try:
+        # What is in the trash comes back at the top.
+        db.execute(
+            "UPDATE items SET folder_id = NULL WHERE folder_id = %s AND deleted_at IS NOT NULL", [folder_id]
+        )
         db.execute("DELETE FROM folders WHERE id = %s", [folder_id])
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(409, "Empty this folder first.") from None
@@ -271,6 +277,10 @@ def change_item(item_id: int, change: ItemChange, user: User, db: Db):
             409,
             f"{item['updated_by']} changed this {item['kind']} after you opened it. Save yours as a copy.",
         )
+    if change.content is not None:
+        keep_version(db, item_id, change.content, user)
+        if item["kind"] == "dashboard":
+            before = db.execute("SELECT content FROM items WHERE id = %s", [item_id]).fetchone()
     if change.content is not None and (notebook := check_content(item["kind"], change.content)):
         db.execute(
             "DELETE FROM cell_results WHERE item_id = %s AND NOT cell_id = ANY(%s)",
@@ -281,7 +291,51 @@ def change_item(item_id: int, change: ItemChange, user: User, db: Db):
                version = version + 1, updated_by = %s, updated_at = now() WHERE id = %s""",
         [change.name, change.content, user["id"], item_id],
     )
+    if change.content is not None and item["kind"] == "dashboard":
+        dashboard_sharing.changed(db, item_id, user, before["content"], change.content)
     return open_item(item_id, user, db)
+
+
+MANY_VERSIONS = 100
+
+
+def keep_version(db: psycopg.Connection, item_id: int, content: str, user: dict, apart: bool = False) -> None:
+    """Call this just before the item gets this text. The page saves while people type, so what one person
+    changes within ten minutes is one version, except when much of the text goes. `apart`: always another."""
+    item = db.execute(
+        "SELECT version, content, updated_by, updated_at FROM items WHERE id = %s", [item_id]
+    ).fetchone()
+    if item["content"] == content:
+        return
+    last = db.execute(
+        """SELECT version, user_id, length(content) AS size, began_at > now() - INTERVAL '10 minutes' AS new
+           FROM item_versions WHERE item_id = %s ORDER BY version DESC LIMIT 1""",
+        [item_id],
+    ).fetchone()
+    if not last:
+        # The text from before there were versions, or as it was made.
+        db.execute(
+            "INSERT INTO item_versions VALUES (%s, %s, %s, %s, %s, %s)",
+            [item_id, item["version"], item["content"], item["updated_by"], *[item["updated_at"]] * 2],
+        )
+        last = {"new": False}
+    if not apart and last["new"] and last["user_id"] == user["id"] and len(content) >= last["size"] * 0.7:
+        db.execute(
+            """UPDATE item_versions SET version = %s, content = %s, saved_at = now()
+               WHERE item_id = %s AND version = %s""",
+            [item["version"] + 1, content, item_id, last["version"]],
+        )
+        return
+    db.execute(
+        "INSERT INTO item_versions (item_id, version, content, user_id) VALUES (%s, %s, %s, %s)",
+        [item_id, item["version"] + 1, content, user["id"]],
+    )
+    db.execute(
+        """DELETE FROM item_versions WHERE item_id = %(item)s AND version <=
+           (SELECT version FROM item_versions WHERE item_id = %(item)s
+            ORDER BY version DESC OFFSET %(many)s LIMIT 1)""",
+        {"item": item_id, "many": MANY_VERSIONS},
+    )
 
 
 @router.put("/items/{item_id}/folder", status_code=204)
@@ -293,12 +347,17 @@ def move_item(item_id: int, move: Move, user: User, db: Db):
 
 @router.delete("/items/{item_id}", status_code=204)
 def delete_item(item_id: int, user: SignedIn, request: Request):
+    """Into the trash. See trash.py."""
     state = request.app.state
     with state.pool.connection() as db:
         item = find_item(db, user, item_id, "manage")
-        db.execute("DELETE FROM items WHERE id = %s", [item_id])
+        db.execute(
+            "UPDATE items SET deleted_at = now(), deleted_by = %s WHERE id = %s", [user["id"], item_id]
+        )
+        # The app can't be opened from the trash. What it keeps stays until it is deleted there.
+        db.execute("DELETE FROM deployments WHERE item_id = %s", [item_id])
     if item["kind"] == "app":
-        state.apps.forget(item_id)
+        state.apps.stop(item_id)
 
 
 @router.put("/items/{item_id}/favorite", status_code=204)
@@ -364,7 +423,7 @@ def run_sql(new: NewRun, user: SignedIn, request: Request):
 
 
 # These make the table when it isn't there.
-NEW_TABLE = ("create", "replace", "copy")
+NEW_TABLE = ("create", "replace", "copy", "make")
 
 
 def run_and_record(
@@ -395,26 +454,8 @@ def run_and_record(
     status, error, quotes_data = "failed", "Something went wrong on the server.", False
     asked = {"note": None, "needs_yes": None}
     try:
-        statement = understand(sql)
-        check_rights(state, user, statement)
-        remotes = remotes_for(state, user, statement)
-        if statement.kind in VIEW_KINDS:
-            found = change(state, user, run_id, statement, for_job=for_job, minutes=minutes)
-        elif statement.asks:
-            if agreed is None:
-                raise LakeError(ai_query.NOT_HERE)
-            with state.ai.open(user, agreed, lambda: False) as asking:
-                try:
-                    found = _run(
-                        state, user, run_id, statement, keep, for_job, remotes, values, minutes, asking
-                    )
-                finally:
-                    asked["note"] = asking.summary()
-        else:
-            found = _run(state, user, run_id, statement, keep, for_job, remotes, values, minutes)
-        result |= {"kind": statement.kind, **found}
-        if statement.kind in ("drop", "drop_view"):
-            forget_notes(state, statement)
+        limits = {"for_job": for_job, "minutes": minutes}
+        result |= _run_text(state, user, run_id, sql, keep, values or {}, agreed, asked, limits)
         status, error = "done", None
     except (LakeError, TooBusy) as problem:
         error, quotes_data = str(problem), isinstance(problem, DataError)
@@ -441,10 +482,88 @@ def run_and_record(
     }
 
 
-def _run(state, user, run_id, statement, keep, for_job, remotes, values, minutes, asking=None) -> dict:
+def _run_text(state, user, run_id, sql, keep, values, agreed, asked, limits) -> dict:
+    """One statement, or several with ; between them. Then the last one gives the result, and what was
+    done stays when a later one fails."""
+    statements, schema, done = split(sql), "", []
+    if len(statements) == 1:
+        return _run_statement(state, user, run_id, sql, "", keep, values, agreed, asked, limits)
+    result: dict = {}
+    with state.runner.script(run_id, user["id"]) as is_stopped:
+        for number, one in enumerate(statements, 1):
+            if is_stopped():
+                raise Stopped()
+            try:
+                last = number == len(statements)
+                found = _run_statement(
+                    state,
+                    user,
+                    run_id,
+                    one,
+                    schema,
+                    keep if last else 0,
+                    values,
+                    None,
+                    asked,
+                    limits,
+                    len(statements),
+                )
+            except HTTPException as problem:
+                raise LakeError(f"Statement {number} of {len(statements)}: {problem.detail}") from None
+            except LakeError as problem:
+                raise type(problem)(f"Statement {number} of {len(statements)}: {problem}") from problem
+            schema = found.pop("use", schema)
+            done.append({"kind": found["kind"], "row_count": found["row_count"]})
+            result = found
+    return result | {"steps": done}
+
+
+def _run_statement(
+    state, user, run_id, sql, schema, keep, values, agreed, asked, limits, of: int = 1
+) -> dict:
+    statement = understand(sql, schema=schema)
+    kind = statement.kind
+    if kind == "use":
+        if of == 1:
+            raise LakeError(
+                "USE counts for the statements that run together with it. Put it above them with a ; after "
+                "it, or write each table as schema.table."
+            )
+        with state.pool.connection() as db:
+            find_schema(db, user, statement.new_name, "read")
+        return {"kind": kind, **catalog_sql.NOTHING, "use": statement.new_name}
+    check_rights(state, user, statement)
+    if statement.nothing:
+        return {"kind": kind, **catalog_sql.NOTHING, "nothing": statement.nothing}
+    remotes = remotes_for(state, user, statement)
+    if kind in WITHOUT_ENGINE:
+        found = catalog_sql.run(state, user, statement)
+    elif kind in VIEW_KINDS:
+        found = change(state, user, run_id, statement, **limits)
+    elif statement.asks:
+        if agreed is None:
+            raise LakeError(ai_query.NOT_HERE if of == 1 else "Run the statement with ai_query on its own.")
+        with state.ai.open(user, agreed, lambda: False) as asking:
+            try:
+                found = _run(state, user, run_id, statement, keep, limits, remotes, values, asking)
+            finally:
+                asked["note"] = asking.summary()
+    else:
+        found = _run(state, user, run_id, statement, keep, limits, remotes, values)
+    if statement.description and kind in ("make", "replace"):
+        with state.pool.connection() as db:
+            home = find_schema(db, user, statement.target[0], "write")
+            save_note(db, home["id"], statement.target[1], statement.description)
+    more = {"left_out": statement.left_out} if statement.left_out else {}
+    if statement.ran_as and kind not in ("update", "delete"):
+        more["ran_as"] = statement.ran_as
+    return {"kind": kind, **found, **more}
+
+
+def _run(state, user, run_id, statement, keep, limits, remotes, values, asking=None) -> dict:
     with noted(state, user, *statement.target, statement.kind) if statement.target else nullcontext():
         return state.runner.run(
-            run_id, user["id"], statement, keep, for_job, remotes, values, minutes, asking
+            run_id, user["id"], statement, keep, remotes=remotes, values=values, asking=asking, **limits
         )
 
 
@@ -452,14 +571,21 @@ def check_rights(state, user: dict, statement: Statement) -> None:
     with state.pool.connection() as db:
         if statement.target:
             find_schema(db, user, statement.target[0], "write")
+        if statement.schema and statement.kind not in WITHOUT_ENGINE:
+            find_schema(db, user, statement.schema, "read")
         for schema in {schema for schema, _ in statement.reads}:
             find_schema(db, user, schema, "read")
         used = {schema for schema, _ in [*statement.reads, *[statement.target] * bool(statement.target)]}
         views = {(schema, view) for schema, inside in names_in(db, list(used)).items() for view in inside}
-        if statement.kind in NEW_TABLE:
+        if statement.kind in NEW_TABLE and not (statement.unless and statement.target in views):
             refuse_taken(db, *statement.target)
+    if statement.unless and statement.target and _nothing_to_do(state, statement, views):
+        return
+    if statement.kind == "undrop":
+        return
     makes = statement.kind in (*NEW_TABLE, "create_view", "replace_view")
-    if makes and not NAME.fullmatch(statement.target[1]):
+    new = statement.new_name if statement.kind == "rename" else makes and statement.target[1]
+    if new and not NAME.fullmatch(new):
         what = "view" if statement.kind in VIEW_KINDS else "table"
         raise LakeError(f"Use lowercase letters, digits and _ in the {what} name, starting with a letter.")
     needed = set(statement.reads) - views
@@ -469,11 +595,12 @@ def check_rights(state, user: dict, statement: Statement) -> None:
             raise LakeError(f"There is no view called {path}.")
         if statement.kind == "drop" and is_view:
             raise LakeError(f"{path} is a view. Delete it with DROP VIEW {path}.")
-        if statement.kind != "drop_view":
+        if statement.kind not in ("drop_view", "describe"):
             if is_view:
                 raise LakeError(
                     f"{path} is a view, so its rows can't be changed. Change the table behind it."
                 )
+        if not is_view:
             needed.add(statement.target)
     asked = {schema for schema, _ in needed}
     if makes and statement.kind in VIEW_KINDS:
@@ -493,18 +620,16 @@ def check_rights(state, user: dict, statement: Statement) -> None:
     attach(state, user, statement)
 
 
-def forget_notes(state, statement: Statement) -> None:
-    with state.pool.connection() as db:
-        db.execute(
-            """DELETE FROM table_notes USING schemas s
-               WHERE s.id = schema_id AND s.name = %s AND table_name = %s""",
-            list(statement.target),
-        )
-        db.execute(
-            """DELETE FROM table_versions USING schemas s
-               WHERE s.id = schema_id AND s.name = %s AND table_name = %s""",
-            list(statement.target),
-        )
+def _nothing_to_do(state, statement: Statement, views: set[tuple[str, str]]) -> bool:
+    """For IF EXISTS and IF NOT EXISTS."""
+    schema, name = statement.target
+    path, is_view = f"{schema}.{name}", statement.target in views
+    there = is_view or name in state.lake.tables(schema)
+    if statement.kind in (*NEW_TABLE, "create_view"):
+        statement.nothing = f"{path} is already there, so nothing changed." if there else ""
+    else:
+        statement.nothing = "" if there else f"There is no {path}, so nothing changed."
+    return bool(statement.nothing)
 
 
 @router.get("/schemas/{name}/tables/{view}/rows")

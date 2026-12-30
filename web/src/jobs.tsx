@@ -409,7 +409,7 @@ export function JobRunPage() {
 }
 
 /** The fields of a schedule, and what someone filled in there. */
-export function useSchedule(job?: Pick<Job, "schedule" | "zone">, always = false) {
+export function useSchedule(job?: Pick<Job, "schedule" | "zone">, always = false, label = always ? "Checks" : "Runs") {
   const was = job?.schedule;
   const [every, setEvery] = useState<Schedule["every"] | "">(job ? (was?.every ?? "") : "day");
   const [days, setDays] = useState(was?.every === "week" ? was.days : [0, 1, 2, 3, 4]);
@@ -431,7 +431,7 @@ export function useSchedule(job?: Pick<Job, "schedule" | "zone">, always = false
   const fields = (
     <>
       <label className="field">
-        <b>{always ? "Checks" : "Runs"}</b>
+        <b>{label}</b>
         <select value={every} onChange={(e) => setEvery(e.target.value as typeof every)}>
           {!always && <option value="">Only when I start it</option>}
           <option value="minutes">Every few minutes</option>

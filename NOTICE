@@ -13,7 +13,7 @@ It includes:
 The names LakeDojo and Shifu and the pictures in brand/ and web/public/brand/ identify this project. As
 section 6 of the license says, it gives no right to use them as the name or logo of something else.
 
-The packages, images and extensions that the installation downloads are not part of this repository. They
-have licenses of their own: mostly MIT, BSD, Apache 2.0 and PSF. psycopg is under LGPL 3.0, and certifi and the crate
+The packages, images and extensions that the installation downloads are not part of this repository. Images
+of LakeDojo that are built already list them in /licenses/PACKAGES.txt. They have licenses of their own: mostly MIT, BSD, Apache 2.0 and PSF. psycopg is under LGPL 3.0, and certifi and the crate
 option-ext under MPL 2.0. LakeDojo uses them without changes, except the crate evcxr
 (Apache 2.0): the build changes a few lines of its src/eval_context.rs, see notebooks/rust/runner/evcxr.sed.

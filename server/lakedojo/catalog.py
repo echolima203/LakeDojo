@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, StringConstraints
 
 from .access import LEVELS, Access, Level, people_with_access, save_access
-from .api import Db, User, require, who
+from .api import Db, SignedIn, User, require, who
 from .lake import TYPES, Lake, LakeError, TableMissing
 from .table_files import kind_of, relation, sheets_of
 from .views import find_view, names_in, refuse_taken, text_for
@@ -157,6 +157,13 @@ def delete_schema(name: str, user: User, db: Db, lake: Storage):
     files = db.execute("SELECT FROM files WHERE schema_id = %s LIMIT 1", [schema["id"]]).fetchone()
     if files is not None or names_in(db, [name]) or lake.tables(name):
         raise HTTPException(409, "Delete the tables, views and files in this schema first.")
+    if (
+        db.execute("SELECT FROM table_trash WHERE schema_id = %s LIMIT 1", [schema["id"]]).fetchone()
+        is not None
+    ):
+        raise HTTPException(
+            409, "Tables of this schema are still in the trash. Put them back, or delete them there for good."
+        )
     db.execute("DELETE FROM schemas WHERE id = %s", [schema["id"]])
     lake.drop_schema(name)
 
@@ -287,17 +294,16 @@ def describe_table(name: str, table: str, change: DescriptionChange, user: User,
 
 
 @router.delete("/schemas/{name}/tables/{table}", status_code=204)
-def delete_table(name: str, table: str, user: User, db: Db, lake: Storage):
-    schema = find_schema(db, user, name, "write")
-    if find_view(db, name, table):
-        db.execute("DELETE FROM views WHERE schema_id = %s AND name = %s", [schema["id"], table])
-    else:
-        try:
-            lake.drop_table(name, table)
-        except TableMissing as error:
-            raise HTTPException(404, str(error)) from error
-    for about in ("table_notes", "table_versions"):
-        db.execute(f"DELETE FROM {about} WHERE schema_id = %s AND table_name = %s", [schema["id"], table])
+def delete_table(name: str, table: str, user: SignedIn, request: Request):
+    """Into the trash."""
+    from .trash import throw_away  # it needs this file first
+
+    with request.app.state.pool.connection() as db:
+        find_schema(db, user, name, "write")
+    try:
+        throw_away(request.app.state, user, name, table)
+    except LakeError as error:
+        raise HTTPException(404, str(error)) from error
 
 
 # Files

@@ -1,7 +1,7 @@
 # Connections
 
 A connection reads the tables of another database, or files in the cloud. PostgreSQL, SQL
-Server, MySQL, MariaDB, Oracle, Db2, SAP HANA, Databricks, Snowflake, Google BigQuery, Amazon S3, Azure Blob Storage, Google Cloud Storage, Google Drive and
+Server, MySQL, MariaDB, Oracle, Db2, SAP HANA, Databricks, Snowflake, Google BigQuery, Odoo, Amazon S3, Azure Blob Storage, Google Cloud Storage, Google Drive and
 Sheets, SharePoint, OneDrive for Business and web APIs work today. Admins make connections and choose who can use them.
 
 - **Use the tables where they are.** All tables of a connected database are in the Catalog by
@@ -61,7 +61,8 @@ Sheets, SharePoint, OneDrive for Business and web APIs work today. Admins make c
 LakeDojo never writes there. In PostgreSQL, MySQL, Oracle and SAP HANA its sessions are read-only. SQL
 Server has no such sessions, so there the server first checks that a query is a single `SELECT`, and LakeDojo
 never commits. In Databricks and Snowflake each query runs as a part of a `SELECT`, where nothing
-else fits. BigQuery first tells LakeDojo what a query would do, and only a `SELECT` goes on. In Db2 only a `SELECT` can
+else fits. BigQuery first tells LakeDojo what a query would do, and only a `SELECT` goes on. In Odoo, LakeDojo only calls
+the functions that read. In Db2 only a `SELECT` can
 be opened, and LakeDojo undoes everything when it leaves. Still give it an account that can only read, and only what you want to share:
 everyone who may use the connection can read all that the account can read.
 
@@ -106,6 +107,20 @@ everyone who may use the connection can read all that the account can read.
   with the roles BigQuery Data Viewer and BigQuery Job User, and make a JSON key for it. **Google charges
   for the data that a query reads, which is whole columns, also with a `LIMIT`.** The list of tables and
   the first rows of a table are free; the first rows of a view are not. Lists and records become text.
+- **Odoo**: LakeDojo reads through Odoo's own interface, so it needs no access to the database. It needs the
+  address, a user and an API key, which that user makes in the preferences under Security. Odoo 17, 18, 19 and
+  20 were tested, in the free Community edition. **Odoo Online allows this only on its Custom plan.** The key
+  sees what its user sees, so make a user for LakeDojo who can only read what you want to share. Most keys end
+  after some time, three months at most for normal users. Then make a new one and enter it with "Edit".
+  - Each model is a table with the name that it has in Odoo's database: `account.move` is
+    `erp.public.account_move`. Archived records are in it too. Times are in UTC.
+  - A link such as `partner_id` holds the number of the other record, and `partner_id_name` has its name. Lists
+    of tags become text. Files, pictures and fields that Odoo works out each time are left out.
+  - An empty number arrives as 0, because Odoo itself doesn't show the difference.
+  - Odoo runs no SQL. So `remote_query` takes only `SELECT ... FROM ... WHERE ... LIMIT ...` on one table. Totals
+    and joins work when you write `erp.public.sale_order` in your own SQL.
+  - For your own server you can also connect to its PostgreSQL database. That is faster for large tables, but it
+    doesn't follow the access rights of Odoo.
 - **Amazon S3**: LakeDojo finds the region itself. The key needs `s3:ListBucket` and
   `s3:GetObject`. Services that work like S3 are fine too, with their own address.
 - **Azure**: better than the account key, which can do everything, is a shared access

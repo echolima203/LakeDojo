@@ -22,13 +22,23 @@ from .connections import remotes_for
 from .lake import LakeError, quote
 from .runner import Stopped, TooBusy
 from .statement import VIEW_KINDS, Statement, understand
+from .trash import newest, put_back, throw_away
 from .views import version
 from .who_changed import noted
-from .workspace import check_rights, forget_notes, run_and_record
+from .workspace import check_rights, run_and_record
 
 router = APIRouter(prefix="/api/shifu")
 
 SHOWN_ROWS = 20
+CAN_BE_PROPOSED = (
+    "select", "copy", "create", "replace", "insert", "update", "delete", "drop",
+    "create_view", "replace_view", "drop_view",
+)  # fmt: skip
+PROPOSE_WITH = (
+    "A proposal is one CREATE TABLE ... AS SELECT, CREATE OR REPLACE TABLE ... AS SELECT, INSERT, UPDATE, "
+    "DELETE, DROP TABLE, CREATE VIEW, CREATE OR REPLACE VIEW or DROP VIEW. The person can run other "
+    "statements in a SQL cell."
+)
 
 _running: set[str] = set()
 _lock = threading.Lock()
@@ -50,9 +60,13 @@ def look(state, user: dict, sql: str, starts: Callable[[uuid.UUID], None] = lamb
         )
     if statement.kind == "copy":
         raise LakeError("COPY INTO belongs in a SQL cell of a notebook, which a job can run.")
+    if statement.kind not in CAN_BE_PROPOSED:
+        raise LakeError(PROPOSE_WITH)
     if statement.params:
         raise LakeError("Values with a $ only work in a SELECT.")
     check_rights(state, user, statement)
+    if statement.nothing:
+        raise LakeError(statement.nothing)
     lake, (schema, name) = state.lake, statement.target
     if statement.kind in VIEW_KINDS:
         return _look_at_view(state, user, statement, sql, starts)
@@ -74,7 +88,7 @@ def look(state, user: dict, sql: str, starts: Callable[[uuid.UUID], None] = lamb
         "affected": None,
         "columns": [],
         "rows": [],
-        "can_undo": kind != "drop",
+        "can_undo": True,
         "state": "open",
     }
 
@@ -130,7 +144,7 @@ def _look_at_view(state, user: dict, statement: Statement, sql: str, starts) -> 
         "affected": None,
         "columns": [],
         "rows": [],
-        "can_undo": kind == "create_view",
+        "can_undo": kind in ("create_view", "drop_view"),
         "state": "open",
     }
     if kind == "drop_view":
@@ -317,8 +331,9 @@ def undo(question_id: int, change_id: str, user: SignedIn, request: Request):
                 if gone["status"] != "done":
                     raise LakeError(gone["error"] or "It was stopped.")
             elif change.now["kind"] == "create":
-                state.lake.drop_table(schema, name)
-                forget_notes(state, Statement("drop", "", target=(schema, name)))
+                throw_away(state, user, schema, name)
+            elif change.now["kind"] in ("drop", "drop_view"):
+                put_back(state, schema, newest(state, schema, name), name)
             else:
                 with noted(state, user, schema, name, "undo"):
                     state.lake.go_back(schema, name, change.now["version"])

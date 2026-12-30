@@ -1,0 +1,73 @@
+# Builds the images that people download, for Intel and ARM computers, and puts them on GitHub.
+# It publishes only for a tag such as v0.2.0, and only in the public repository. Started by hand, it builds
+# and tries the images, and publishes nothing. See docs/release.md.
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  IMAGES: ghcr.io/echolima203/lakedojo-
+  PARTS: app apps notebooks-python notebooks-rust
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+  PUBLISH: ${{ github.ref_type == 'tag' && github.repository == 'echolima203/lakedojo' }}
+
+jobs:
+  images:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          for part in $PARTS; do
+            docker build --target "$part" -t "$IMAGES$part:${VERSION#v}-$TAG" .
+          done
+      - name: Try them in a new installation
+        run: |
+          mkdir try && python3 ready_compose.py "${VERSION#v}-$TAG" > try/compose.yml
+          cp try/compose.yml compose.yml
+          docker compose up -d --wait --pull missing
+          curl --fail --silent http://localhost:8080/api/status | grep '"setup_needed":true'
+          python3 tests/closed_notebooks.py
+          python3 tests/closed_apps.py
+      - if: failure()
+        run: docker compose logs --tail 60
+      - name: Publish
+        if: env.PUBLISH == 'true'
+        run: |
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for part in $PARTS; do docker push "$IMAGES$part:${VERSION#v}-$TAG"; done
+
+  # One name for both kinds of computer, and a draft of the release with the one file that people need.
+  release:
+    needs: images
+    if: github.ref_type == 'tag' && github.repository == 'echolima203/lakedojo'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          version=${VERSION#v}
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for part in $PARTS; do
+            docker buildx imagetools create -t "$IMAGES$part:$version" "$IMAGES$part:$version-amd64" "$IMAGES$part:$version-arm64"
+          done
+          mkdir made && python3 ready_compose.py "$version" > made/compose.yml
+          gh release create "$VERSION" made/compose.yml --draft --verify-tag --generate-notes --title "LakeDojo $version"
+        env:
+          GH_TOKEN: ${{ github.token }}

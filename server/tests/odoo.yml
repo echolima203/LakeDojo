@@ -1,0 +1,49 @@
+# Odoo Community for tests/test_odoo.py, which is skipped without it. It is free, and needs no key.
+# The first start takes a few minutes, because it installs Sales with Odoo's own sample data.
+#
+#   docker compose -f tests/odoo.yml up -d --wait
+#
+# The passwords are throwaway test values.
+name: lakedojo-odoo
+
+x-odoo: &odoo
+  depends_on:
+    database: { condition: service_healthy }
+  environment: { HOST: database, USER: odoo, PASSWORD: odoo }
+  healthcheck:
+    test: ["CMD", "curl", "-sf", "http://127.0.0.1:8069/web/login", "-o", "/dev/null"]
+    interval: 5s
+    start_period: 10m
+    retries: 10
+
+services:
+  database:
+    image: postgres:16
+    environment: { POSTGRES_USER: odoo, POSTGRES_PASSWORD: odoo, POSTGRES_DB: postgres }
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "odoo"]
+      interval: 2s
+      retries: 30
+
+  # The newest version, and the first one with the interface that it has (JSON-2).
+  odoo20:
+    <<: *odoo
+    image: odoo:20.0
+    command: ["odoo", "-d", "shop20", "-i", "sale_management", "--with-demo", "--db-filter=^shop20$$"]
+    ports: ["127.0.0.1:58020:8069"]
+  odoo19:
+    <<: *odoo
+    image: odoo:19.0
+    command: ["odoo", "-d", "shop19", "-i", "sale_management", "--with-demo", "--db-filter=^shop19$$"]
+    ports: ["127.0.0.1:58019:8069"]
+  # The last ones with only the older interface (JSON-RPC).
+  odoo18:
+    <<: *odoo
+    image: odoo:18.0
+    command: ["odoo", "-d", "shop18", "-i", "sale_management", "--db-filter=^shop18$$"]
+    ports: ["127.0.0.1:58018:8069"]
+  odoo17:
+    <<: *odoo
+    image: odoo:17.0
+    command: ["odoo", "-d", "shop17", "-i", "sale_management", "--db-filter=^shop17$$"]
+    ports: ["127.0.0.1:58017:8069"]

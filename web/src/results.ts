@@ -1,8 +1,15 @@
 import type { Column } from "./data";
 
+type Kind =
+  | "select" | "explain" | "history" | "describe" | "use"
+  | "create" | "make" | "replace" | "insert" | "update" | "delete" | "merge" | "copy"
+  | "alter" | "rename" | "restore" | "drop" | "undrop"
+  | "create_view" | "replace_view" | "drop_view" | "create_schema" | "drop_schema";
+type Step = { kind: Kind; row_count: number | null };
+
 export type Result = {
   id: string;
-  kind: "select" | "create" | "replace" | "insert" | "update" | "delete" | "drop" | "copy" | "create_view" | "replace_view" | "drop_view" | null;
+  kind: Kind | null;
   status: "done" | "failed" | "stopped";
   error: string | null;
   /** What it asked AI models. */
@@ -16,7 +23,18 @@ export type Result = {
   rows: (string | null)[][];
   row_count: number | null;
   more: boolean;
+  /** Why nothing had to happen, such as for IF NOT EXISTS. */
+  nothing?: string;
+  /** What Databricks knows and LakeDojo's tables don't have. */
+  left_out?: string[];
+  /** The SQL in the engine's own words, when it was written in Databricks' words. */
+  ran_as?: string;
+  /** For several statements: what each of them did. The rest is about the last one. */
+  steps?: Step[];
 };
+
+/** The kinds that change no table. */
+export const READS = new Set<Kind>(["select", "explain", "history", "describe", "use"]);
 
 export const formatRows = (count: number) => `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
 export function formatSeconds(seconds: number): string {
@@ -24,18 +42,52 @@ export function formatSeconds(seconds: number): string {
   return seconds < 10 ? `${seconds.toFixed(1)} s` : `${Math.round(seconds)} s`;
 }
 
-const DONE = { insert: "added", update: "changed", delete: "deleted", copy: "new or changed" };
+const DONE: Partial<Record<Kind, string>> = {
+  insert: "added",
+  update: "changed",
+  delete: "deleted",
+  copy: "new or changed",
+  merge: "added, changed or deleted",
+};
+const SAID: Partial<Record<Kind, string>> = {
+  drop: "Table moved to the trash",
+  undrop: "Table restored from the trash",
+  make: "Table created",
+  alter: "Table changed",
+  rename: "Table renamed",
+  restore: "Table restored",
+  create_view: "View created",
+  replace_view: "View saved",
+  drop_view: "View moved to the trash",
+  create_schema: "Schema created",
+  drop_schema: "Schema deleted",
+  use: "Schema chosen",
+  explain: "The plan of the engine",
+};
 
 /** What a statement did, such as "3 rows added". */
-export function summary({ kind, row_count, rows, more }: Pick<Result, "kind" | "row_count" | "rows" | "more">): string {
-  if (kind === "drop") return "Table deleted";
-  if (kind === "create_view") return "View created";
-  if (kind === "replace_view") return "View saved";
-  if (kind === "drop_view") return "View deleted";
+export function summary({
+  kind,
+  row_count,
+  rows,
+  more,
+  nothing,
+}: Pick<Result, "kind" | "row_count" | "rows" | "more" | "nothing">): string {
+  if (nothing) return nothing.replace(/\.$/, "");
+  if (kind && SAID[kind]) return SAID[kind];
   if (kind === "replace") return `Table replaced with ${formatRows(row_count ?? 0)}`;
   if (kind === "create") return `Table created with ${formatRows(row_count ?? 0)}`;
-  if (kind === "select") return more ? `First ${formatRows(rows.length)}` : formatRows(rows.length);
-  return `${formatRows(row_count ?? 0)} ${kind ? DONE[kind] : ""}`;
+  if (kind && READS.has(kind)) return more ? `First ${formatRows(rows.length)}` : formatRows(rows.length);
+  return `${formatRows(row_count ?? 0)} ${(kind && DONE[kind]) ?? ""}`;
+}
+
+/** What the statements before the last one did, such as "5 statements. Before the last: 3 rows added; ". */
+export function stepsText(steps: Step[]): string {
+  const before = steps
+    .slice(0, -1)
+    .filter(({ kind }) => !READS.has(kind))
+    .map(({ kind, row_count }) => summary({ kind, row_count, rows: [], more: false }));
+  return `${steps.length} statements${before.length ? `: ${before.join("; ")}. Last one` : ""}: `;
 }
 
 export function download({ columns, rows }: Pick<Result, "columns" | "rows">, name: string) {

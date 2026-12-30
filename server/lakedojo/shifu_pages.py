@@ -137,7 +137,14 @@ def _run_line(run: dict) -> str:
 
 def _connection(state, db, user, name) -> Page:
     found = find_connection(db, user, name)
-    if kind := DATABASES.get(found["kind"]):
+    if found["kind"] == "odoo":
+        how = (
+            f"It reads Odoo through its own interface. In any SQL, its models are the tables "
+            f"{found['name']}.public.sale_order and so on, with the names of Odoo's own database, without a "
+            "copy. A link such as partner_id has a second column with the name, partner_id_name. Odoo itself "
+            "runs no SQL, so remote_query takes only a plain SELECT ... WHERE ... LIMIT on one table."
+        )
+    elif kind := DATABASES.get(found["kind"]):
         how = (
             f"It reads a {kind} database. In any SQL, its tables are {found['name']}.schema.table, without a "
             f"copy. remote_query('{found['name']}', '...') sends it a query in the language of {kind}."

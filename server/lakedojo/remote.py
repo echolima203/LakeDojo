@@ -11,6 +11,7 @@ from . import (
     remote_db2,
     remote_hana,
     remote_mysql,
+    remote_odoo,
     remote_oracle,
     remote_postgresql,
     remote_rest,
@@ -31,6 +32,7 @@ OPEN = {
     "databricks": remote_databricks.connect,
     "snowflake": remote_snowflake.connect,
     "bigquery": remote_bigquery.connect,
+    "odoo": remote_odoo.connect,
     "s3": remote_storage.connect,
     "gcs": remote_storage.connect,
     "azure": remote_storage.connect,
@@ -49,6 +51,7 @@ DATABASES = {
     "databricks": "Databricks",
     "snowflake": "Snowflake",
     "bigquery": "BigQuery",
+    "odoo": "Odoo",
 }
 """The kinds with tables, and their names. The others have files, or are a web API."""
 

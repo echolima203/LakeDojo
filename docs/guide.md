@@ -245,8 +245,13 @@ GROUP BY city
 
 - Results are kept for up to an hour, so a dashboard opens fast. "Refresh" runs all queries
   again, for everyone.
-- Sharing a dashboard doesn't share its tables. People see a chart only if they have access
-  to every table in its query.
+- When you share a dashboard, you choose whose access counts. At first people see a chart only if they
+  can read every table in its query. With "My access to the tables", LakeDojo reads the tables
+  with the access of the owner, only for the queries of this dashboard. When someone else changes a query, its
+  chart works like before for the others until the owner approves it.
+- "Email" sends the dashboard at the times you choose, to people in LakeDojo who can open it. Each person
+  gets the charts as tables and bars, with the data that this person may see. Everyone can stop it for
+  themselves. An admin has to set up email first.
 - A chart uses the first 1,000 rows of its query, so group the rows.
 - The charts are bars (also stacked or horizontal), line, area, bars with a line, donut, pie, map,
   scatter, histogram, heatmap and pivot table. The result of a cell in a notebook, of a query in
@@ -296,7 +301,7 @@ lakedojo.person().name
   in Streamlit, maps with streets don't.
 - For more packages from PyPI, add a file `requirements.txt` with a name on each line. The limits of an admin
   on the page “Packages and web” count here too.
-- What an app stores is in the backups. Deploying again keeps it, and deleting the app deletes it.
+- What an app stores is in the backups. Deploying again keeps it, and deleting the app moves it to the trash with it.
 - An app starts when someone opens it and stops after 30 minutes without use. At most 8 run at the
   same time. Then the one that wasn't used for the longest time makes room. To change this, put
   `LAKEDOJO_APP_IDLE_MINUTES`, `LAKEDOJO_APPS_RUNNING`, `LAKEDOJO_APP_MB` (memory of one app, 1536) or
@@ -387,6 +392,44 @@ Tokens keep working when you change your own password. They end when an admin gi
 a new password or switches it off, and when you leave the workspace they were made in.
 The other addresses under `/api` are for LakeDojo's own pages and can change at any time.
 
+## SQL from Databricks
+
+The SQL is that of [DuckDB](https://duckdb.org/docs/stable/sql/introduction), and most of what you know from
+Databricks works as well, in the SQL editor, SQL cells, jobs and the API:
+
+```sql
+CREATE TABLE sales.customers (id BIGINT, name STRING, since DATE) COMMENT 'One row per customer';
+
+MERGE INTO sales.customers t
+USING sales.new_customers s ON t.id = s.id
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+
+SELECT date_format(since, 'yyyy-MM') AS month, count(*) FROM sales.customers GROUP BY ALL
+```
+
+- **Tables**: `CREATE TABLE` with columns, `ALTER TABLE` (add, rename and drop columns, change a type, rename the
+  table), `MERGE INTO`, `TRUNCATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, `DROP TABLE` and `UNDROP TABLE`.
+- **Older versions**: `DESCRIBE HISTORY`, `RESTORE TABLE` and `VERSION AS OF`.
+- **Looking around**: `SHOW SCHEMAS`, `SHOW TABLES`, `SHOW COLUMNS`, `DESCRIBE`, `EXPLAIN` and
+  `information_schema`. You see only what you have access to.
+- **Several statements** run one after the other, with `;` between them. The page shows the result of the last
+  one. When one fails, the ones before it stay done. `USE schema` counts for the statements after it.
+- **Functions** that only Databricks has are translated, such as `date_format`, `datediff`, `nvl` and `collect_list`.
+  A function that DuckDB also has does what it does in DuckDB. Lists count from 1, as `list[1]`.
+- LakeDojo's tables have no primary keys, partitions or table properties. It leaves those parts out and says so.
+- `OPTIMIZE`, `VACUUM`, `GRANT` and streaming are not there. Access is on the page of a schema.
+
+## Trash and earlier versions
+
+What you delete goes to the trash for 30 days: tables, views, queries, notebooks, dashboards and apps. Open it from
+"Trash" on the Workspace or Catalog page. A table comes back with its earlier versions. `UNDROP TABLE sales.orders` does
+the same in SQL. Everyone who may change a schema sees its deleted tables. Files and schemas don't go to the
+trash. `LAKEDOJO_TRASH_DAYS` in `.env` changes the 30 days.
+
+LakeDojo also keeps the last 100 versions of each query, notebook, dashboard and app. The button with the clock shows
+what changed since then, and "Restore this version" brings it back.
+
 ## Views
 
 A view is a SELECT with a name. It holds no copy: it runs each time someone reads it, so it always shows
@@ -417,7 +460,7 @@ SELECT * FROM sales.orders AT (TIMESTAMP => TIMESTAMP '2026-12-01 09:00')
 ```
 
 LakeDojo keeps all versions until an admin sets a limit at the bottom of the "Backups" page. A
-deleted table is gone with its versions, and they are not in a backup.
+backup has only the newest version of a table.
 
 ## Backups
 

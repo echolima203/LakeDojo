@@ -23,7 +23,7 @@ from .dashboard_content import Dashboard
 from .git_host import GitHub, host_of, page_for
 from .git_remote import GitRemote, Snapshot, valid_branch
 from .lake import LakeError
-from .workspace import NAME_TAKEN, check_folder
+from .workspace import NAME_TAKEN, check_folder, keep_version
 
 router = APIRouter(prefix="/api/git")
 
@@ -162,7 +162,7 @@ BELOW = """
 def files_in(db: psycopg.Connection, folder_id: int) -> dict[str, File]:
     rows = db.execute(
         f"""{BELOW} SELECT i.id, i.kind, i.name, i.content, path
-            FROM items i JOIN below b ON b.id = i.folder_id""",
+            FROM items i JOIN below b ON b.id = i.folder_id WHERE i.deleted_at IS NULL""",
         {"folder": folder_id},
     ).fetchall()
     found = {}
@@ -264,6 +264,7 @@ class Writer:
                     self.user["id"],
                 ],
             ).fetchone()["id"]
+        keep_version(self.db, item_id, content, self.user)
         self.db.execute(
             """UPDATE items SET content = %s, version = version + 1, updated_by = %s, updated_at = now()
                WHERE id = %s""",
@@ -279,6 +280,10 @@ class Writer:
         parts = tuple(path.split("/")[:-1])
         while parts:
             folder_id = self.folders.get(parts)
+            self.db.execute(
+                "UPDATE items SET folder_id = NULL WHERE folder_id = %s AND deleted_at IS NOT NULL",
+                [folder_id],
+            )
             used = self.db.execute(
                 """SELECT EXISTS (SELECT FROM items WHERE folder_id = %(id)s)
                        OR EXISTS (SELECT FROM folders WHERE parent_id = %(id)s) AS used""",

@@ -23,6 +23,7 @@ import { Shell } from "./shell";
 import "./style.css";
 import { StatusPage } from "./status";
 import { TokensPage } from "./tokens";
+import { TrashPage } from "./trash";
 import { UsersPage } from "./users";
 import { WorkspacePage } from "./workspace";
 import { WorkspacePage as OneWorkspacePage, WorkspacesPage } from "./workspaces";
@@ -35,6 +36,7 @@ const DashboardPage = lazy(() => import("./dashboards"));
 const DashboardsPage = lazy(() => import("./dashboards").then((page) => ({ default: page.DashboardsPage })));
 const NotebookPage = lazy(() => import("./notebook"));
 const ShifuPage = lazy(() => import("./shifu"));
+const QualityPage = lazy(() => import("./shifu").then((page) => ({ default: page.QualityPage })));
 const SkillsPage = lazy(() => import("./shifu").then((page) => ({ default: page.SkillsPage })));
 const SqlPage = lazy(() => import("./sql"));
 
@@ -106,6 +108,7 @@ function App() {
         <Route path="/connections" element={<ConnectionsPage user={user} />} />
         <Route path="/connections/:name" element={<ConnectionPage user={user} />} />
         <Route path="/workspace" element={<WorkspacePage user={user} />} />
+        <Route path="/trash" element={<TrashPage />} />
         <Route path="/sql" element={<SqlPage user={user} />} />
         <Route path="/sql/:id" element={<SqlPage user={user} />} />
         <Route path="/notebooks" element={<NotebooksPage />} />
@@ -124,6 +127,7 @@ function App() {
         <Route path="/samples" element={<SamplesPage user={user} />} />
         <Route path="/tokens" element={<TokensPage />} />
         <Route path="/shifu" element={<ShifuPage user={user} />} />
+        {user.role === "admin" && <Route path="/shifu/quality" element={<QualityPage />} />}
         <Route path="/shifu/skills" element={<SkillsPage user={user} />} />
         <Route path="/shifu/:id" element={<ShifuPage user={user} />} />
         {user.role === "admin" && <Route path="/users" element={<UsersPage me={user} onMeChanged={load} />} />}

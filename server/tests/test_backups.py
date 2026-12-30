@@ -225,6 +225,14 @@ def test_from_an_older_version(admin, monkeypatch):
             "workspace_members",
             "workspace_schemas",
             "workspace_connections",
+            "item_versions",
+            "table_trash",
+            "dashboard_sharing",
+            "dashboard_mails",
+            "dashboard_mail_people",
+            "shifu_ratings",
+            "shifu_examples",
+            "shifu_tests",
         ):
             del about["database"][later]
         for table, columns in about["database"].items():
@@ -234,6 +242,11 @@ def test_from_an_older_version(admin, monkeypatch):
                 rows = parts[f"database/{table}"].decode().splitlines()
                 rows = ["\t".join(v for i, v in enumerate(row.split("\t")) if i != at) for row in rows]
                 parts[f"database/{table}"] = "".join(row + "\n" for row in rows).encode()
+        # The last two columns, so a backup of then has nothing in their place.
+        assert about["database"]["items"][-2:] == ["deleted_at", "deleted_by"]
+        del about["database"]["items"][-2:]
+        rows = parts["database/items"].decode().splitlines()
+        parts["database/items"] = "".join(row.rsplit("\t", 2)[0] + "\n" for row in rows).encode()
         about["database"]["jobs"].remove("from_git")
         about["database"]["job_runs"].remove("git_commit")
         columns = about["database"]["shifu_settings"]

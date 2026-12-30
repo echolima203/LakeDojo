@@ -12,6 +12,7 @@ import { type SavedItem, useData } from "./data";
 import { AppShifu } from "./shifu";
 import { SaveDialog } from "./sql";
 import { Dialog, ErrorText, Field, Form, ShifuFace } from "./ui";
+import { VersionsButton } from "./versions";
 import { ItemPath } from "./workspace";
 
 const FIRST = ["app.py", "index.html"];
@@ -20,14 +21,32 @@ export default function EditAppPage({ user }: { user: User }) {
   const { id } = useParams();
   const item = useData<SavedItem>(`/items/${id}`);
   const about = useData<{ deployed: Deployed | null }>(`/apps/${id}`);
-  if (item.data && about.data) return <EditApp key={id} opened={item.data} before={about.data.deployed} user={user} />;
+  if (item.data && about.data) return (
+      <EditApp
+        key={`${id} ${item.data.version}`}
+        opened={item.data}
+        before={about.data.deployed}
+        user={user}
+        onRestored={item.reload}
+      />
+    );
   return <ErrorText>{item.error ?? about.error}</ErrorText>;
 }
 
 type Open =
   { what: "share" | "copy" | "add" | "offline" } | { what: "rename"; file: string } | { what: "delete"; file: string };
 
-function EditApp({ opened, before, user }: { opened: SavedItem; before: Deployed | null; user: User }) {
+function EditApp({
+  opened,
+  before,
+  user,
+  onRestored,
+}: {
+  opened: SavedItem;
+  before: Deployed | null;
+  user: User;
+  onRestored: () => void;
+}) {
   const [item, setItem] = useState(opened);
   const [files, setFiles] = useState<AppFile[]>(() => (JSON.parse(opened.content) as { files: AppFile[] }).files);
   const [current, setCurrent] = useState(
@@ -156,6 +175,13 @@ function EditApp({ opened, before, user }: { opened: SavedItem; before: Deployed
           >
             <CopyPlus size={18} />
           </button>
+          <VersionsButton
+            item={item}
+            content={content}
+            canChange={canChange}
+            before={save}
+            onRestored={onRestored}
+          />
           {item.access === "manage" && user.role !== "viewer" && (
             <button onClick={() => setOpen({ what: "share" })}>
               <UserRoundPlus size={18} /> Share

@@ -61,7 +61,7 @@ def test_settings_are_for_admins_and_hide_the_key(admin, person, claude):
     # Another setting can change without typing the key again.
     assert set_up(admin, api_key=None, model="claude-haiku-5-5").status_code == 204
     assert vi.get("/api/shifu/status").json() == {
-        "ready": True, "model": "Claude Haiku 5.5", "share_values": False, "files": True,
+        "ready": True, "model": "Claude Haiku 5.5", "share_values": False, "files": True, "approves": False,
         "sent_to": "Anthropic", "reads": {"pdf": True, "images": True},
     }  # fmt: skip
     admin.delete("/api/shifu/settings/key")

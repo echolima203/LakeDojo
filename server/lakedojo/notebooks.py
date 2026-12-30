@@ -126,7 +126,11 @@ class CellRuns(LiveRuns[CellRun]):
                 run.events.append({"type": "note", "text": result["note"]})
             return result["status"]
         run.events.append(
-            {"type": "sql", **{k: result[k] for k in ("kind", "columns", "rows", "row_count", "more")}}
+            {
+                "type": "sql",
+                **{k: result[k] for k in ("kind", "columns", "rows", "row_count", "more")},
+                **{k: result[k] for k in ("nothing",) if result.get(k)},
+            }
         )
         if result["note"]:
             run.events.append({"type": "note", "text": result["note"]})

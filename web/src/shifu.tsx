@@ -1,4 +1,4 @@
-import { BookOpen, Maximize2, Plus, Settings, Table2, Trash2, X } from "lucide-react";
+import { BadgeCheck, BookOpen, Maximize2, Plus, Settings, Table2, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router";
 import { api, type User } from "./api";
@@ -10,7 +10,7 @@ import { useData } from "./data";
 import { useTables } from "./tables";
 import { DeleteDialog, Dialog, ErrorText, Field, Form, ShifuFace } from "./ui";
 
-type Status = FileRules & { ready: boolean; model: string };
+type Status = FileRules & { ready: boolean; approves: boolean; model: string };
 
 type ChatName = { id: number; title: string; updated_at: string };
 
@@ -27,6 +27,7 @@ type ShifuSettings = {
   this_month: { questions: number; cost: number };
 };
 
+export { QualityPage } from "./quality";
 export { SkillsPage } from "./skills";
 
 export default function ShifuPage({ user }: { user: User }) {
@@ -95,6 +96,11 @@ export default function ShifuPage({ user }: { user: User }) {
             <Link to="/shifu/skills" className="button">
               <BookOpen size={18} /> Instructions, skills and memory
             </Link>
+            {user.role === "admin" && (
+              <Link to="/shifu/quality" className="button">
+                <BadgeCheck size={18} /> Quality
+              </Link>
+            )}
             {user.role === "admin" && (
               <button className="icon" title="Settings" aria-label="Settings" onClick={() => setDialog("settings")}>
                 <Settings size={18} />

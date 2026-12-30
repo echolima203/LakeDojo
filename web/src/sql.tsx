@@ -7,11 +7,12 @@ import { api, messageOf, type User } from "./api";
 import { ResultRows } from "./chart-view";
 import { CodeEditor, type Editor } from "./code-editor";
 import { type Folder, type Item, type SavedItem, useData } from "./data";
-import { formatRows, formatSeconds, type Result, summary } from "./results";
+import { formatRows, formatSeconds, READS, type Result, stepsText, summary } from "./results";
 import { Agree } from "./output";
 import { ShifuPanel } from "./shifu";
 import { ConnectedTableTree, TableTree, useTables } from "./tables";
 import { Dialog, ErrorText, Field, Form, ShifuFace } from "./ui";
+import { VersionsButton } from "./versions";
 import { FolderField, ItemPath } from "./workspace";
 
 type Run = {
@@ -35,8 +36,8 @@ export default function SqlPage({ user }: { user: User }) {
 }
 
 function SavedQueryPage({ id, user }: { id: string; user: User }) {
-  const { data, error } = useData<SavedItem>(`/items/${id}`);
-  if (data) return <QueryEditor item={data} user={user} />;
+  const { data, error, reload } = useData<SavedItem>(`/items/${id}`);
+  if (data) return <QueryEditor key={data.version} item={data} user={user} onRestored={reload} />;
   return (
     <>
       <ErrorText>{error}</ErrorText>
@@ -63,7 +64,15 @@ function readDraft(key: string): Draft | undefined {
   }
 }
 
-function QueryEditor({ item: opened, user }: { item?: SavedItem; user: User }) {
+function QueryEditor({
+  item: opened,
+  user,
+  onRestored,
+}: {
+  item?: SavedItem;
+  user: User;
+  onRestored?: () => void;
+}) {
   const draftKey = `lakedojo-draft:${user.id}:${opened?.id ?? "new"}`;
   const [draft] = useState(() => readDraft(draftKey));
   const [item, setItem] = useState(opened);
@@ -115,7 +124,7 @@ function QueryEditor({ item: opened, user }: { item?: SavedItem; user: User }) {
       asked.current = sql;
       const done = await api<Result>("/runs", "POST", { id, sql, item_id: item?.id, agreed });
       setResult(done);
-      if (done.kind && done.kind !== "select" && done.status === "done") reload();
+      if (done.kind && !READS.has(done.kind) && done.status === "done") reload();
     } catch (e) {
       setResult(undefined);
       setError(messageOf(e));
@@ -188,6 +197,18 @@ function QueryEditor({ item: opened, user }: { item?: SavedItem; user: User }) {
               <button className="icon" title="Save a copy" aria-label="Save a copy" onClick={() => setDialog("save")}>
                 <CopyPlus size={18} />
               </button>
+            )}
+            {item && (
+              <VersionsButton
+                item={item}
+                content={text}
+                canChange={!!canChange}
+                onRestored={() => {
+                  // The text that is not saved goes, because this one takes its place.
+                  sessionStorage.removeItem(draftKey);
+                  onRestored?.();
+                }}
+              />
             )}
             {item?.access === "manage" && user.role !== "viewer" && (
               <button onClick={() => setDialog("share")}>
@@ -364,9 +385,23 @@ function ResultView({
   return (
     <>
       <p role="status">
+        {result.steps && stepsText(result.steps)}
         {summary(result)}, {formatSeconds(result.seconds)}
         {result.note && <span className="muted">. {result.note}</span>}
       </p>
+      {!!result.left_out?.length && (
+        <p className="muted">
+          LakeDojo's tables don't have {result.left_out.join(", ")}, so that part was left out. The rest was done.
+        </p>
+      )}
+      {result.ran_as && (
+        <details>
+          <summary className="muted">Ran in the SQL of LakeDojo's engine</summary>
+          <div className="code-block">
+            <pre>{result.ran_as}</pre>
+          </div>
+        </details>
+      )}
       <ResultRows result={result} name={name} count="" />
     </>
   );

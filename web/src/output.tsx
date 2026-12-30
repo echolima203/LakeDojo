@@ -21,7 +21,7 @@ export type Output =
   | { type: "agree"; text: string; questions: number }
   | { type: "plotly"; figure: Figure }
   | { type: "table"; columns: Column[]; rows: (string | null)[][]; row_count: number; column_count: number }
-  | ({ type: "sql" } & Pick<Result, "kind" | "columns" | "rows" | "row_count" | "more">);
+  | ({ type: "sql" } & Pick<Result, "kind" | "columns" | "rows" | "row_count" | "more" | "nothing">);
 
 export function OutputView({
   output,

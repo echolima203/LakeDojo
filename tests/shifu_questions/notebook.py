@@ -2,7 +2,7 @@
 
     python3 tests/shifu_questions/notebook.py http://localhost:8080 admin@example.com
 
-It works as run.py, with the same tables. It accepts every proposal, except where a step says that
+It uses the tables of run.py. It accepts every proposal, except where a step says that
 the person doesn't, and then runs the changed cells.
 """
 
@@ -10,14 +10,33 @@ import getpass
 import json
 import os
 import sys
+from pathlib import Path
 
-from run import SCHEMA, TABLES, LakeDojo, make_tables
+from run import LakeDojo
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "server"))
+
+from lakedojo.shifu_questions import ABOUT, SCHEMA, TABLES, rows
 
 SPEND = f"""SELECT c.country, sum(o.quantity * p.price_eur) AS sold
 FROM {SCHEMA}.orders o
 JOIN {SCHEMA}.customers c ON c.id = o.customer_id
 JOIN {SCHEMA}.products p ON p.id = o.product_id
 GROUP BY c.country"""
+
+
+def make_tables(lakedojo: LakeDojo) -> None:
+    lakedojo.call("/schemas", {"name": SCHEMA, "description": "For the Shifu questions"})
+    headers = {
+        "customers": "id,name,country,joined",
+        "products": "id,name,category,price_eur",
+        "orders": "id,customer_id,product_id,quantity,ordered_on,status",
+    }
+    for name, lines in rows().items():
+        csv = "\n".join([headers[name], *(",".join(map(str, row)) for row in lines)]).encode()
+        file = json.loads(lakedojo.call("/uploads", csv))
+        table = {"upload_id": file["upload_id"], "name": name, "columns": file["columns"]}
+        lakedojo.call(f"/schemas/{SCHEMA}/tables", table | {"description": ABOUT[name]})
 
 
 class Notebook:
@@ -124,6 +143,9 @@ def main() -> None:
             notebook.close()
         for table in TABLES:
             lakedojo.call(f"/schemas/{SCHEMA}/tables/{table}", method="DELETE")
+        for table in json.loads(lakedojo.call("/trash"))["tables"]:
+            if table["schema"] == SCHEMA:
+                lakedojo.call(f"/trash/tables/{table['id']}", method="DELETE")
         lakedojo.call(f"/schemas/{SCHEMA}", method="DELETE")
     print(f"\n{good} of {len(STEPS)} right.")
     sys.exit(0 if good == len(STEPS) else 1)

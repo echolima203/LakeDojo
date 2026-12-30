@@ -34,6 +34,7 @@ import { NotebookShifu } from "./shifu";
 import { SaveDialog } from "./sql";
 import { useTables } from "./tables";
 import { ErrorText, ShifuFace } from "./ui";
+import { VersionsButton } from "./versions";
 import { ItemPath } from "./workspace";
 
 type Cell = {
@@ -56,9 +57,21 @@ const TYPES = { sql: "SQL", python: "Python", rust: "Rust", text: "Text" };
 
 export default function NotebookPage({ user }: { user: User }) {
   const { id = "" } = useParams();
-  const { data: item, error } = useData<SavedItem>(`/items/${id}`);
+  const { data: item, error, reload } = useData<SavedItem>(`/items/${id}`);
   const results = useData<Results>(`/notebooks/${id}/results`);
-  if (item && results.data) return <Notebook key={id} opened={item} before={results.data} user={user} />;
+  if (item && results.data)
+    return (
+      <Notebook
+        key={`${id} ${item.version}`}
+        opened={item}
+        before={results.data}
+        user={user}
+        onRestored={() => {
+          results.reload();
+          reload();
+        }}
+      />
+    );
   return <ErrorText>{error ?? results.error}</ErrorText>;
 }
 
@@ -106,7 +119,17 @@ function addEvent(outputs: Output[], event: Exclude<Event, { type: "end" }>): Ou
   return [...outputs, event];
 }
 
-function Notebook({ opened, before, user }: { opened: SavedItem; before: Results; user: User }) {
+function Notebook({
+  opened,
+  before,
+  user,
+  onRestored,
+}: {
+  opened: SavedItem;
+  before: Results;
+  user: User;
+  onRestored: () => void;
+}) {
   const [item, setItem] = useState<SavedItem>(opened);
   const [cells, setCells] = useState<Cell[]>(() => (JSON.parse(opened.content) as { cells: Cell[] }).cells);
   const [results, setResults] = useState(before.cells);
@@ -425,6 +448,13 @@ function Notebook({ opened, before, user }: { opened: SavedItem; before: Results
           <button className="icon" title="Save a copy" aria-label="Save a copy" onClick={() => setDialog("copy")}>
             <CopyPlus size={18} />
           </button>
+          <VersionsButton
+            item={item}
+            content={content}
+            canChange={canChange}
+            before={save}
+            onRestored={onRestored}
+          />
           <button
             className="icon"
             title="Download as a Jupyter notebook (.ipynb), without results"

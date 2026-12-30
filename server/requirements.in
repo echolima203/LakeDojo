@@ -17,6 +17,7 @@ python-pptx
 pyhdb-rs==0.7.0
 PyMySQL==1.2.4
 python-tds==1.17.1
+sqlglot
 tzdata
 uvicorn
 websockets

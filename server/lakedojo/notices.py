@@ -128,14 +128,16 @@ class Notices:
             found = db.execute("SELECT address FROM own_address").fetchone()
         return found["address"].rstrip("/") + path if found else ""
 
-    def send_mail(self, to: str, title: str, text: str, path: str) -> None:
+    def send_mail(self, to: str, title: str, text: str, path: str, html: str = "") -> None:
         with self.state.pool.connection() as db:
             mail = db.execute("SELECT * FROM mail_settings").fetchone()
         if not mail:
             return
         message = EmailMessage()
         message["Subject"], message["From"], message["To"] = title, mail["sender"], to
-        message.set_content("\n\n".join(part for part in (text, self.link(path)) if part))
+        message.set_content("\n\n".join(part for part in (text, path and self.link(path)) if part))
+        if html:
+            message.add_alternative(html, subtype="html")
         password = self.state.vault.unlock(mail["password"]) if mail["password"] else ""
         safe = ssl.create_default_context()
         try:

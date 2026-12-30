@@ -95,7 +95,6 @@ def test_understands(sql, kind, reads, target):
         "SELECT main.current_setting('s3_endpoint')",
         "SELECT pg_get_viewdef(1)",
         "SELECT json_execute_serialized_sql('x')",
-        "SHOW TABLES",
         "SHOW ALL TABLES",
         "DESCRIBE",
         "PRAGMA version",
@@ -104,12 +103,12 @@ def test_understands(sql, kind, reads, target):
         "COPY (SELECT 1) TO '/tmp/x'",
         "COPY a.b TO '/tmp/x'",
         "INSTALL spatial",
-        "CREATE SCHEMA x",
         "CREATE TABLE x AS SELECT 1",
         "CREATE MACRO a.f() AS 1",
         "CALL duckdb_secrets()",
-        "EXPLAIN SELECT 1",
-        "USE lake.a",
+        "EXPLAIN SELECT * FROM read_text('/etc/passwd')",
+        "EXPLAIN ANALYZE DROP TABLE a.b",
+        "USE system.main",
         "BEGIN",
         "INSERT INTO a.b SELECT 1; DROP TABLE c.d",
         "INSERT INTO a.b SELECT * FROM read_text('/etc/passwd')",
@@ -118,7 +117,7 @@ def test_understands(sql, kind, reads, target):
         "DELETE FROM a.b WHERE true; DROP TABLE c.d",
         "DELETE FROM a.b USING duckdb_secrets() s WHERE true",
         "DROP TABLE a.b; DROP TABLE c.d",
-        "DROP SCHEMA a",
+        "DROP SCHEMA a CASCADE",
         "DROP TABLE a.b CASCADE",
         "SELECT " + "(" * 3000 + "1" + ")" * 3000,
     ],
@@ -203,10 +202,11 @@ def test_queries_respect_table_access(sales, person):
         "SELECT (SELECT count(*) FROM secret.salaries)",
         "WITH x AS (FROM secret.salaries) FROM x",
         "DROP TABLE secret.salaries",
-        "SELECT * FROM information_schema.tables",
         "SELECT * FROM main.duckdb_tables",
     ):
         assert "does not exist, or you don't have access" in run(ed, sql)["error"], sql
+    seen = run(ed, "SELECT DISTINCT table_schema FROM information_schema.tables")["rows"]
+    assert ["secret"] not in seen
 
     sales.put("/api/schemas/sales/access", json={"everyone": "read", "people": []})
     assert run(vi, "SELECT count(*) FROM sales.people")["rows"] == [["2"]]

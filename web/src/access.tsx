@@ -1,10 +1,10 @@
 import { Copy, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, linkHere, messageOf } from "./api";
 import { type Level, useData } from "./data";
 import { copyFrom, Dialog, Form } from "./ui";
 
-type Person = { id: number; name: string; email: string; role: string };
+export type Person = { id: number; name: string; email: string; role: string };
 
 /** Someone who had access and then left the workspace has no role in it. */
 const GONE = "not in this workspace";
@@ -21,6 +21,8 @@ export function AccessDialog({
   note,
   readOnly = false,
   link,
+  extra,
+  alsoSave,
   onDone,
 }: {
   name: string;
@@ -30,6 +32,9 @@ export function AccessDialog({
   readOnly?: boolean;
   /** The address to give to these people. */
   link?: string;
+  /** More to choose, under the people. */
+  extra?: ReactNode;
+  alsoSave?: () => Promise<void>;
   onDone: (saved: boolean) => void;
 }) {
   const people = useData<Person[]>("/people");
@@ -67,6 +72,7 @@ export function AccessDialog({
             everyone: access.everyone,
             people: access.people.map(({ user_id, level }) => ({ user_id, level })),
           });
+          await alsoSave?.();
           onDone(true);
         }}
       >
@@ -129,6 +135,7 @@ export function AccessDialog({
             ))}
           </select>
         )}
+        {extra}
         {link && <CopyLink link={linkHere(link)} />}
       </Form>
     </Dialog>

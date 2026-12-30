@@ -141,6 +141,7 @@ services:
       LAKEDOJO_MAX_UPLOAD_MB: ${LAKEDOJO_MAX_UPLOAD_MB:-1024}
       LAKEDOJO_QUERY_MINUTES: ${LAKEDOJO_QUERY_MINUTES:-10}
       LAKEDOJO_JOB_HOURS: ${LAKEDOJO_JOB_HOURS:-24}
+      LAKEDOJO_TRASH_DAYS: ${LAKEDOJO_TRASH_DAYS:-30}
       LAKEDOJO_APP_IDLE_MINUTES: ${LAKEDOJO_APP_IDLE_MINUTES:-30}
       LAKEDOJO_HTTPS: ${LAKEDOJO_HTTPS:-false}
       # The address of your own proxy in front of LakeDojo, if there is one. LakeDojo then believes what

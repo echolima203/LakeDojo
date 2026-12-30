@@ -16,12 +16,12 @@ import {
 } from "lucide-react";
 import { type ComponentType, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { AccessDialog } from "./access";
 import { api, messageOf, type User } from "./api";
 import { DataTable } from "./catalog";
 import { chartOf, type ChartSettings, type ChartType, formatCell, isNumber } from "./chart-data";
 import { ChartPickers, CHARTS, ChartView, ColumnPicker, isChart } from "./chart-view";
 import { CodeEditor, type Editor } from "./code-editor";
+import { MailButton, ShareDashboard } from "./dashboard-share";
 import { type Column, type Folder, type Item, type SavedItem, suggestName, useData } from "./data";
 import { ItemIcon } from "./item-icon";
 import { download, type Result } from "./results";
@@ -29,6 +29,7 @@ import { SaveDialog } from "./sql";
 import { ConnectedTableTree, TableTree, useTables } from "./tables";
 import { Dialog, ErrorText, Field, Form } from "./ui";
 import { FieldChooser } from "./widget-fields";
+import { VersionsButton } from "./versions";
 import { type Choice, missing, settingsOf, sqlOf, titleOf } from "./widget-sql";
 import { FolderField, ItemPath } from "./workspace";
 
@@ -204,8 +205,8 @@ function NewDashboard({ onCancel }: { onCancel: () => void }) {
 
 export default function DashboardPage({ user }: { user: User }) {
   const { id } = useParams();
-  const { data, error } = useData<SavedItem>(`/items/${id}`);
-  if (data) return <Dashboard key={id} opened={data} user={user} />;
+  const { data, error, reload } = useData<SavedItem>(`/items/${id}`);
+  if (data) return <Dashboard key={`${id} ${data.version}`} opened={data} user={user} onRestored={reload} />;
   return (
     <>
       <ErrorText>{error}</ErrorText>
@@ -225,7 +226,7 @@ type Open =
   | { what: "delete-widget"; widget: Widget }
   | { what: "delete-filter"; filter: Filter };
 
-function Dashboard({ opened, user }: { opened: SavedItem; user: User }) {
+function Dashboard({ opened, user, onRestored }: { opened: SavedItem; user: User; onRestored: () => void }) {
   const [item, setItem] = useState(opened);
   const { widgets, filters } = read(item.content);
   const canChange = item.access !== "read";
@@ -311,6 +312,13 @@ function Dashboard({ opened, user }: { opened: SavedItem; user: User }) {
               <RefreshCw size={18} /> Refresh
             </button>
           )}
+          <VersionsButton
+            item={item}
+            content={item.content}
+            canChange={canChange}
+            onRestored={onRestored}
+          />
+          <MailButton item={item} user={user} />
           {item.access === "manage" && user.role !== "viewer" && (
             <button onClick={() => setOpen({ what: "share" })}>
               <UserRoundPlus size={18} /> Share
@@ -486,21 +494,14 @@ function Dashboard({ opened, user }: { opened: SavedItem; user: User }) {
           >
             <p>
               {open.what === "delete-widget"
-                ? "This can't be undone. The tables don't change."
+                ? "The tables don't change. Earlier versions still have it."
                 : `Widgets with $${open.filter.name} in their SQL will stop working until you change them.`}
             </p>
           </Form>
         </Dialog>
       )}
       {open?.what === "share" && (
-        <AccessDialog
-          name={item.name}
-          path={`/items/${item.id}/access`}
-          note={() =>
-            "People see a number or a chart only if they have access to its tables. Share those in the catalog."
-          }
-          onDone={() => setOpen(undefined)}
-        />
+        <ShareDashboard item={item} onDone={() => setOpen(undefined)} />
       )}
       {open?.what === "copy" && (
         <SaveDialog

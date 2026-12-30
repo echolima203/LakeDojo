@@ -5,7 +5,7 @@ import { api, messageOf, type User } from "./api";
 import { type Folder, folderPaths, type Item, itemLink, useData } from "./data";
 import { AddGitDialog, GitBar, type GitFolder } from "./git";
 import { ItemIcon } from "./item-icon";
-import { DeleteDialog, Dialog, ErrorText, Field, Form } from "./ui";
+import { DeleteDialog, Dialog, ErrorText, Field, Form, TO_TRASH } from "./ui";
 
 const VIEWS = { mine: "My files", shared: "Shared with me", favorites: "Favorites", recent: "Recent" };
 type View = keyof typeof VIEWS;
@@ -114,6 +114,9 @@ export function WorkspacePage({ user }: { user: User }) {
             {VIEWS[v]}
           </Link>
         ))}
+        <Link to="/trash" className="button">
+          Trash
+        </Link>
       </nav>
       <ErrorText>{problem}</ErrorText>
       {here && view === "mine" && <Path steps={stepsTo(folders.data, here.parent_id)} name={here.name} />}
@@ -238,7 +241,9 @@ export function WorkspacePage({ user }: { user: User }) {
           </Form>
         </Dialog>
       )}
-      {open?.what === "delete" && <DeleteDialog what={open.item.name} path={`/items/${open.item.id}`} onDone={close} />}
+      {open?.what === "delete" && (
+        <DeleteDialog what={open.item.name} path={`/items/${open.item.id}`} note={TO_TRASH} onDone={close} />
+      )}
       {open?.what === "delete-folder" && (
         <DeleteDialog what={open.folder.name} path={`/folders/${open.folder.id}`} onDone={close} />
       )}

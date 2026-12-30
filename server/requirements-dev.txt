@@ -452,6 +452,8 @@ sniffio==1.3.1
     # via
     #   -r requirements.txt
     #   anthropic
+sqlglot==30.41.0
+    # via -r requirements.txt
 stack-data==0.6.3
     # via
     #   -r ../notebooks/requirements.txt

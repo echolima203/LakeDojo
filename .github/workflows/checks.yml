@@ -18,11 +18,11 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements-dev.txt
-      - run: ruff check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions && ruff format --check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions
+      - run: ruff check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions ../licences.py ../ready_compose.py && ruff format --check . ../notebooks ../tests/closed_notebooks.py ../tests/closed_apps.py ../tests/upgrade.py ../tests/shifu_questions ../licences.py ../ready_compose.py
       - run: python install_extensions.py
       - run: docker compose -f tests/services.yml up -d --wait
       - run: pytest
-      # As root each person gets an own system user, as in the containers. This limit only works then.
+      # Telling people apart in the shared memory needs a system user for each, which only root can give.
       - run: sudo env "PATH=$PATH" python -m pytest tests/test_notebooks.py -k shared_memory
 
   install:
@@ -35,6 +35,25 @@ jobs:
       - run: curl --fail --silent http://localhost:8080/api/status | grep '"setup_needed":true'
       - run: python3 tests/closed_notebooks.py
       - run: python3 tests/closed_apps.py
+
+  # An update of an older installation keeps everything. This starts from the first public version.
+  # Without Rust, because the two versions together don't fit on GitHub's disk.
+  upgrade:
+    runs-on: ubuntu-latest
+    env:
+      LAKEDOJO_NOTEBOOKS: python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git worktree add ../older 2b71b43bd167cdd7b26808c99e9c904d7a7c262f
+      - run: docker compose up -d --wait
+        working-directory: ../older
+      - run: python3 tests/upgrade.py fill
+      - run: docker compose up -d --wait --build
+      - run: python3 tests/upgrade.py check
+      - if: failure()
+        run: docker compose logs --tail 60
 
   # Podman is a free alternative to Docker Desktop.
   podman:

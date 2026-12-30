@@ -81,6 +81,10 @@ def maker_here(db: psycopg.Connection, maker_id: int, user: dict) -> dict:
 
 def attach(state, user: dict, statement: Statement) -> None:
     """Finds the views that a statement reads, and makes it read what stands for them."""
+    if statement.information and not statement.facts:
+        from .catalog_sql import facts  # it needs this file first
+
+        statement.facts = facts(state, user, statement.information)
     if not statement.reads or statement.views:
         return
     views: dict[Name, View] = {}
@@ -120,8 +124,8 @@ def attach(state, user: dict, statement: Statement) -> None:
                 "everything behind it now. Someone who can has to replace it."
             ) from None
         view.closed = maker["id"] != user["id"] and not _can_read(state, user, view.statement)
-    ready = understand(statement.text, places)
-    statement.sql, statement.outside = ready.sql, ready.outside
+    ready = understand(statement.text, places, schema=statement.schema)
+    statement.sql, statement.outside, statement.rows = ready.sql, ready.outside, ready.rows
     statement.views = list(views.values())
 
 
@@ -163,16 +167,9 @@ def text_for(state, user: dict, view: dict) -> str | None:
 
 
 def change(state, user: dict, run_id: uuid.UUID, statement: Statement, **limits) -> dict:
-    """Makes, replaces or deletes a view. The rights are already checked."""
+    """Makes or replaces a view. The rights are already checked."""
     schema, name = statement.target
     nothing = {"columns": [], "rows": [], "row_count": None, "more": False}
-    if statement.kind == "drop_view":
-        with state.pool.connection() as db:
-            db.execute(
-                "DELETE FROM views v USING schemas s WHERE s.id = schema_id AND s.name = %s AND v.name = %s",
-                [schema, name],
-            )
-        return nothing
     if statement.params:
         raise LakeError("Values with a $ only work in a SELECT.")
     columns = _try(state, user, run_id, statement, limits)

@@ -69,15 +69,32 @@ class Runner:
         self.minutes = float(os.environ.get("LAKEDOJO_QUERY_MINUTES", "10"))
         self.job_minutes = float(os.environ.get("LAKEDOJO_JOB_HOURS", "24")) * 60
         self._runs: dict[uuid.UUID, _Run] = {}
+        self._scripts: dict[uuid.UUID, dict] = {}
         self._lock = threading.Lock()
 
     def stop(self, run_id: uuid.UUID, user_id: int) -> bool:
         with self._lock:
-            run = self._runs.get(run_id)
+            run, script = self._runs.get(run_id), self._scripts.get(run_id)
+            if script and script["user"] == user_id:
+                script["stopped"] = True
+                if not run:
+                    return True
         if not run or run.user_id != user_id:
             return False
         threading.Thread(target=run.stop, args=["user"], daemon=True).start()
         return True
+
+    @contextlib.contextmanager
+    def script(self, run_id: uuid.UUID, user_id: int):
+        """Around several statements with one id. Gives a function that says whether the person stopped
+        them, also in the moment between two."""
+        with self._lock:
+            script = self._scripts[run_id] = {"user": user_id, "stopped": False}
+        try:
+            yield lambda: script["stopped"]
+        finally:
+            with self._lock:
+                self._scripts.pop(run_id, None)
 
     def running(self) -> list[dict]:
         with self._lock:
@@ -165,7 +182,7 @@ class Runner:
     def try_out(self, statement: Statement) -> None:
         """Finds the mistakes in a change without making it."""
         with self.lake.cursor(for_user_sql=True) as con:
-            con.execute(f"USE lake.{quote(statement.target[0])}")
+            con.execute(f"USE lake.{quote(statement.schema or statement.target[0])}")
             _stand_ins(con, statement)
             try:
                 con.execute(f"EXPLAIN {statement.sql}").fetchall()
@@ -213,13 +230,14 @@ class Runner:
         values = {name: values[name] for name in statement.params}
         if statement.kind == "copy":
             return self._copy(run, statement, remotes)
+        _fill_facts(con, statement)
         for view in statement.views:
             self._open_view(run, view)
         self._fetch_all(run, statement, remotes)
         self._fill_places(run, statement, remotes, keep or MAX_ROWS + 1)
         if used := [statement.target] * bool(statement.target) + sorted(statement.reads):
             # Lets people write sales.orders instead of lake.sales.orders.
-            con.execute(f"USE lake.{quote(used[0][0])}")
+            con.execute(f"USE lake.{quote(statement.schema or used[0][0])}")
         if run.stopped_by:
             raise self._why_stopped(run)
         if asking:
@@ -227,9 +245,28 @@ class Runner:
             asking.count(lambda: _go_through(con, statement, keep or MAX_ROWS + 1, values))
         if statement.kind == "select":
             return self._select(con, statement, keep, values)
+        if statement.kind == "explain":
+            return _explain(con, statement)
+        if statement.kind == "alter":
+            return self._write(lambda: self._alter(con, statement.steps))
+        if statement.kind == "make":
+            return self._write(lambda: con.execute(statement.sql) and 0)
         if statement.kind == "replace":
             return self._write(lambda: self.lake.replace_table(con, *statement.target, statement.sql))
         return self._write(lambda: (con.execute(statement.sql).fetchone() or [None])[0])
+
+    @staticmethod
+    def _alter(con: duckdb.DuckDBPyConnection, steps: list[str]) -> None:
+        """All of them or none."""
+        con.execute("BEGIN")
+        try:
+            for step in steps:
+                con.execute(step)
+            con.execute("COMMIT")
+        except duckdb.Error:
+            with contextlib.suppress(duckdb.Error):
+                con.execute("ROLLBACK")
+            raise
 
     def _write(self, change: Callable[[], int | None]) -> dict:
         for attempt in range(1, WRITE_ATTEMPTS + 1):
@@ -401,10 +438,29 @@ def _go_through(con: duckdb.DuckDBPyConnection, statement: Statement, shown: int
         pass
 
 
+def _explain(con: duckdb.DuckDBPyConnection, statement: Statement) -> dict:
+    text = "\n".join(row[-1] for row in con.execute(statement.sql).fetchall())
+    rows = [[line] for line in text.split("\n") if line.strip()][:MAX_ROWS]
+    return {
+        "columns": [{"name": "plan", "type": "text"}],
+        "rows": rows,
+        "row_count": len(rows),
+        "more": False,
+    }
+
+
+def _fill_facts(con: duckdb.DuckDBPyConnection, statement: Statement) -> None:
+    for part, rows in statement.facts.items():
+        con.register("facts", rows)
+        con.execute(f"CREATE OR REPLACE TEMP TABLE temp.main.{quote(f'information_{part}')} AS FROM facts")
+        con.unregister("facts")
+
+
 def _stand_ins(con: duckdb.DuckDBPyConnection, statement: Statement) -> None:
     """Empty tables with the columns of the views, where nothing has to run."""
     if statement.asks:
         con.execute(ai_query.macro(None))
+    _fill_facts(con, statement)
     for view in statement.views:
         columns = ", ".join(f"{quote(one['name'])} {one['kind']}" for one in view.columns)
         con.execute(f"CREATE OR REPLACE TEMP TABLE temp.main.{quote(view.place)} ({columns})")
@@ -453,6 +509,7 @@ def explain(error: duckdb.Error) -> LakeError:
     about_the_sql = (
         duckdb.BinderException,
         duckdb.CatalogException,
+        duckdb.ConstraintException,
         duckdb.ConversionException,
         duckdb.InvalidInputException,
         duckdb.NotImplementedException,
@@ -469,6 +526,11 @@ def explain(error: duckdb.Error) -> LakeError:
         name = re.search(r'Table with name "?([^"\s]+)"?', message)
         exists = "already exists" in message
         return LakeError(f"The table {name[1]} {'already exists' if exists else 'does not exist'}.")
-    about_the_data = (duckdb.ConversionException, duckdb.InvalidInputException, duckdb.OutOfRangeException)
+    about_the_data = (
+        duckdb.ConstraintException,
+        duckdb.ConversionException,
+        duckdb.InvalidInputException,
+        duckdb.OutOfRangeException,
+    )
     kind = DataError if isinstance(error, about_the_data) else LakeError
     return kind(re.sub(r"^[A-Z][\w ]* Error: ", "", message).strip())

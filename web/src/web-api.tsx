@@ -18,7 +18,7 @@ type Way = keyof typeof WAYS;
 
 type Settings = { host?: string; port?: number; database: string; username?: string; encryption?: string };
 
-const addressOf = ({ host, port, database, encryption }: Settings) => {
+export const addressOf = ({ host, port, database, encryption }: Settings) => {
   const scheme = encryption === "none" ? "http" : "https";
   const usual = port === (scheme === "http" ? 80 : 443);
   return `${scheme}://${host}${usual ? "" : `:${port}`}${database && `/${database.replace(/^\/+/, "")}`}`;
@@ -101,19 +101,26 @@ export function ApiFields({ settings }: { settings?: Settings }) {
   );
 }
 
+/** The server, the port and the encryption that belong to an address. */
+export function readAddress(address: string) {
+  const url = new URL(address.trim());
+  if (!/^https?:$/.test(url.protocol) || url.username) throw new Error("Enter an address that starts with https://.");
+  const secure = url.protocol === "https:";
+  return {
+    url,
+    server: { host: url.hostname, port: Number(url.port || (secure ? 443 : 80)), encryption: secure ? "verified" : "none" },
+  };
+}
+
 /** What the fields above mean for the server. */
 export function apiSettings(values: Record<string, string>) {
-  const url = new URL(values.address.trim());
-  if (!/^https?:$/.test(url.protocol) || url.search || url.hash || url.username)
-    throw new Error("Enter an address that starts with https://, without a ? in it.");
-  const secure = url.protocol === "https:";
+  const { url, server } = readAddress(values.address);
+  if (url.search || url.hash) throw new Error("Enter an address without a ? or # in it.");
   const parts = [values.way, values.who?.trim(), values.token_address?.trim(), values.scope?.trim()];
   return {
-    host: url.hostname,
-    port: Number(url.port || (secure ? 443 : 80)),
+    ...server,
     database: decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, ""),
     username: parts.filter(Boolean).join(" "),
-    encryption: secure ? "verified" : "none",
     password: values.way === "none" ? "" : values.password || null,
   };
 }

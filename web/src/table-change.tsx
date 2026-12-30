@@ -109,7 +109,7 @@ function done({ kind, table, affected }: ProposedChange) {
 }
 
 const undone = ({ kind, table }: ProposedChange) =>
-  kind.startsWith("create") ? `Undone. ${table} is gone again.` : `Undone. ${table} has the rows it had before.`;
+  kind.startsWith("drop") ? `Undone. ${table} is back.` : kind.startsWith("create") ? `Undone. ${table} is gone again.` : `Undone. ${table} has the rows it had before.`;
 
 const PREVIEW = {
   create: "The new rows",
@@ -142,7 +142,9 @@ export function TableChangeCard({
   const place = `/shifu/questions/${question}/changes/${change.id}`;
   const loses = !["create", "insert", "create_view"].includes(change.kind);
   const undoable = change.can_undo
-    ? "You can undo it here, as long as nobody changes the table again."
+    ? change.kind.startsWith("drop")
+      ? "You can undo it here or in the trash."
+      : "You can undo it here, as long as nobody changes the table again."
     : "This can't be undone.";
 
   async function send(what: "accept" | "undo") {

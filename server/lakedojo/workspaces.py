@@ -60,7 +60,7 @@ WORKSPACES = """
     SELECT w.id, w.name, w.description, w.catalog_open, manages(w.id, %(user)s) AS manages,
         (SELECT count(*) FROM workspace_members m JOIN users u ON u.id = m.user_id
             WHERE m.workspace_id = w.id AND u.active AND u.role <> 'admin') AS members,
-        (SELECT count(*) FROM items WHERE workspace_id = w.id) AS items,
+        (SELECT count(*) FROM items WHERE workspace_id = w.id AND deleted_at IS NULL) AS items,
         (SELECT count(*) FROM jobs WHERE workspace_id = w.id) AS jobs
     FROM workspaces w WHERE role_in(w.id, %(user)s) IS NOT NULL"""
 

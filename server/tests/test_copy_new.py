@@ -244,7 +244,7 @@ def test_in_a_job_with_its_own_limit(admin, source, monkeypatch):
     ],
 )
 def test_other_forms(wrong):
-    with pytest.raises(LakeError, match="COPY INTO needs"):
+    with pytest.raises(LakeError, match="COPY INTO needs|Only one statement"):
         understand(wrong)
 
 

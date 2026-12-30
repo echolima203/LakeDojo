@@ -125,6 +125,12 @@ class Apps:
             )
         self.box.stop(min(unused, key=lambda app: self.used.get(app, 0)))
 
+    def stop(self, app: int) -> None:
+        """Nobody can use it any more. What it keeps stays."""
+        self.tickets.forget(app)
+        with contextlib.suppress(AppError):
+            self.box.stop(app)
+
     def deploy(self, app: int, user: dict, saved: str) -> None:
         with self.locks[app]:
             wanted = self._choose_packages(AppContent.model_validate_json(saved))
@@ -213,7 +219,7 @@ def list_deployed(user: User, db: Db):
 
 VISIBLE = """
     SELECT i.id FROM items i LEFT JOIN item_access a ON a.item_id = i.id AND a.user_id = %(user)s
-    WHERE i.kind = 'app' AND i.workspace_id = %(workspace)s
+    WHERE i.kind = 'app' AND i.workspace_id = %(workspace)s AND i.deleted_at IS NULL
         AND (i.owner_id = %(user)s OR i.everyone IS NOT NULL OR a.level IS NOT NULL)"""
 
 
@@ -303,9 +309,7 @@ def take_offline(app: int, user: SignedIn, request: Request):
     with state.pool.connection() as db:
         find_item(db, user, app, "write", kind="app")
         db.execute("DELETE FROM deployments WHERE item_id = %s", [app])
-    state.apps.tickets.forget(app)
-    with contextlib.suppress(AppError):
-        state.app_box.stop(app)
+    state.apps.stop(app)
 
 
 @router.post("/{app}/open")

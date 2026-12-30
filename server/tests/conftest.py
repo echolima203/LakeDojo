@@ -105,7 +105,7 @@ def empty(tries: int = 5) -> None:
             con.execute("LOCK TABLE jobs, users, job_runs")
             con.execute(
                 "TRUNCATE users, ai_models, views, schemas, shifu_settings, mail_settings, own_address, "
-                "channels CASCADE"
+                "channels, table_trash CASCADE"
             )
             con.execute("DELETE FROM workspaces WHERE id <> (SELECT min(id) FROM workspaces)")
             con.execute("UPDATE workspaces SET name = 'Main', description = '', catalog_open = true")
@@ -126,7 +126,7 @@ def browser(server):
     lake = app.state.lake
     with app.state.pool.connection() as con:
         for schema in con.execute("SELECT name FROM schemas").fetchall():
-            for table in lake.tables(schema["name"]):
+            for table in lake.tables(schema["name"], trash=True):
                 lake.drop_table(schema["name"], table)
             lake.drop_schema(schema["name"])
     empty()

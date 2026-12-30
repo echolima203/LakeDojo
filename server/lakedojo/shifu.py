@@ -29,6 +29,7 @@ from . import (
     other_models,
     packages,
     shifu_connected,
+    shifu_feedback,
     shifu_memory,
     views,
     web_access,
@@ -50,7 +51,7 @@ from .shifu_files import PER_QUESTION, attach, with_contents
 from .shifu_pages import Page, look_at
 from .shifu_skills import find_skill, instructions_for, skill_by_name, skills_for
 from .statement import Statement, understand
-from .table_changes import for_shifu, look, past_changes
+from .table_changes import CAN_BE_PROPOSED, PROPOSE_WITH, for_shifu, look, past_changes
 from .workspace import run_and_record
 
 router = APIRouter(prefix="/api/shifu")
@@ -126,6 +127,12 @@ def is_ready(settings: dict) -> bool:
     return bool(settings["claude_key"] if settings["service"] == "claude" else settings["other_address"])
 
 
+def model_name(settings: dict) -> str:
+    if settings["service"] == "claude":
+        return MODELS.get(settings["model"], settings["model"])
+    return settings["other_model"]
+
+
 def other_service(state, settings: dict) -> Service:
     key = settings["other_key"]
     return Service(
@@ -142,10 +149,11 @@ def status(user: User, db: Db):
     claude = settings["service"] == "claude"
     return {
         "ready": is_ready(settings),
-        "model": MODELS.get(settings["model"], settings["model"]) if claude else settings["other_model"],
+        "model": model_name(settings),
         "sent_to": "Anthropic" if claude else (settings["other_address"] or "//").split("/")[2],
         "share_values": settings["share_values"],
         "files": settings["files"],
+        "approves": user["role"] == "admin",
         "reads": {"pdf": claude, "images": claude or settings["other_images"]},
     }
 
@@ -332,7 +340,10 @@ class Answers(LiveRuns[Answer]):
             skill = find_skill(db, user, new.skill) if new.skill is not None else None
             taught, skills = instructions_for(db, user), skills_for(db, user)
             memory = shifu_memory.for_shifu(db, user)
-            told = "\n".join(filter(None, [taught, skills, memory, metrics.for_shifu(db, user, new.tables)]))
+            examples = shifu_feedback.for_shifu(db, user, new.tables, new.question)
+            told = "\n".join(
+                filter(None, [taught, skills, memory, metrics.for_shifu(db, user, new.tables), examples])
+            )
             connected = shifu_connected.for_question(db, user, new.tables, settings)
         own = [table for table in new.tables if len(table) == 2]
         tables = readable_tables(self.state, user, own) if own or not new.tables else []
@@ -580,6 +591,8 @@ class Answers(LiveRuns[Answer]):
 
     def _propose_change(self, run: Answer, title: str, sql: str) -> tuple[str, bool]:
         statement = understand(sql)
+        if statement.kind not in CAN_BE_PROPOSED:
+            raise LakeError(PROPOSE_WITH)
         used = set(statement.reads)
         if statement.kind not in ("select", "create", "create_view") and views.version(
             self.state, *statement.target
@@ -688,6 +701,8 @@ def useless(run: Answer) -> frozenset[str]:
             gone.add("find_tables")
     if "<metrics>" not in run.taught:
         gone.add("metrics")
+    if "<examples>" not in run.taught:
+        gone.add("examples")
     if "<memory>" not in run.taught:
         gone.add("memories")
     if "<skills>" not in run.taught:
@@ -1127,7 +1142,9 @@ def show_chat(chat_id: int, user: User, db: Db, runs: Runs):
     questions = db.execute(
         """SELECT id, question, code, skill, status, events,
                coalesce((SELECT json_agg(json_build_object('id', f.id, 'name', name, 'media_type', media_type)
-                   ORDER BY added_at) FROM chat_files f WHERE question_id = q.id), '[]') AS files
+                   ORDER BY added_at) FROM chat_files f WHERE question_id = q.id), '[]') AS files,
+               (SELECT json_build_object('good', good, 'note', note, 'shared', shared) FROM shifu_ratings
+                WHERE question_id = q.id) AS rating
            FROM questions q WHERE chat_id = %s ORDER BY id""",
         [chat_id],
     ).fetchall()

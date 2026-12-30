@@ -16,10 +16,11 @@ from datetime import datetime, timedelta
 
 from .lake import LakeError, quote
 
-PART = r'(?:"(?:[^"]|"")+"|[^\W\d]\w*)'
+PART = r'(?:"(?:[^"]|"")+"|`[^`]+`|[^\W\d]\w*)'
 SPACE = r"(?:\s|--[^\n]*\n|/\*.*?\*/)*"
 PLACE = re.compile(rf"{PART}{SPACE}\.{SPACE}{PART}{SPACE}\.{SPACE}{PART}", re.DOTALL)
 OWN_PLACE = re.compile(rf"{PART}(?:{SPACE}\.{SPACE}{PART}){{1,2}}", re.DOTALL)
+ONE_NAME = re.compile(PART)
 DESCRIBE = re.compile(rf"{SPACE}(?:DESCRIBE|DESC|SHOW|SUMMARIZE)\s{SPACE}(?:TABLE\s{SPACE})?", re.I | re.S)
 OWN_DATABASES = {"system", "temp", "memory"}
 """What the engine itself has under these names is never for people."""
@@ -126,7 +127,8 @@ def find(
             path = ".".join(one["qualified_name"]["path"])
             if one.get("at_clause"):
                 raise LakeError(f"{path} is a view, and only a table has older versions to look at.")
-            changes.append(_change(one, path, one["qualified_name"]["path"][-1], place, sql, OWN_PLACE))
+            shape = ONE_NAME if one.get("alone") else OWN_PLACE
+            changes.append(_change(one, path, one["qualified_name"]["path"][-1], place, sql, shape))
     if not any(_is_table(one) and is_outside(one["qualified_name"]["path"]) for one in _all(node)):
         return [], _changed(sql, changes)
     names: set[str] = set()

@@ -17,7 +17,7 @@ on the same computer the address is `http://host.docker.internal:11434/v1`, with
 - Give a local model room for at least 32,000 tokens (`OLLAMA_CONTEXT_LENGTH` in Ollama).
   With less it silently forgets the start of what it is told.
 - Shifu was made and tested with Claude. Small models often make mistakes, so check them
-  with `tests/shifu_questions/`.
+  with the test on the "Quality" page of Shifu.
 - PDF files don't work, and pictures only when the model can see them.
 - On the Costs page the price is not known. Only the tokens are counted.
 
@@ -55,7 +55,7 @@ What Shifu can do is limited by LakeDojo, not by instructions to Claude:
   table, how many rows it is about, and a warning when data is lost. Nothing runs until the person
   clicks, and then with that person's rights. If the table changed in the meantime, the person sees the
   new numbers first. Everything can be undone in the chat until the table changes again, except
-  deleting a table and replacing it with other columns.
+  replacing it with other columns. A deleted table can also come back from the trash.
 - Beside a notebook it can propose new or changed cells. They are shown in the
   notebook, and nothing changes or runs until the person accepts them.
 - It can propose a new app, and beside the files of an app it can propose changes. Nobody
@@ -83,6 +83,7 @@ What is sent to Anthropic, or to the service that an admin chose instead:
 - The instructions and the list of skills, and the steps of a skill that it uses.
 - What it remembers for this person and for everyone.
 - The agreed metrics that the person can see, with their SQL.
+- The approved examples that look like the question, with their SQL.
 - Files that someone attaches to a question: PDF files, images and text, such as code or a
   log. The whole file is sent, and again with each later question in that chat. A CSV or
   Excel file becomes a table instead. An admin can turn files off.
@@ -93,9 +94,21 @@ Claude Opus 5.6 is used unless you choose another model. Anthropic keeps
 requests to it for 30 days. The API key is stored in LakeDojo's database, and is
 never shown again.
 
-`tests/shifu_questions/` asks 20 fixed questions and checks the answers. Run it
-after changing the model or Shifu's instructions. `notebook.py` in the same folder has one long
-conversation beside a notebook.
+## Are the answers correct?
+
+Under each answer you can press "Correct" or "Not correct". Admins see only how many of each there are, by
+model. They see an answer when the person who got it chooses "Show it to the admins": the question, the last SQL, a
+note and the name of the person, but not the result.
+
+Admins have a page "Quality" for this, from the Shifu page:
+
+- **Test with 20 questions.** Shifu gets fixed questions about made-up tables, and LakeDojo compares its answers
+  with the right ones. Do this after choosing another model. It uses the key and model of Shifu's settings, so the
+  service bills these questions as usual. LakeDojo makes a schema `shifu_test` for it and deletes it at the end. The
+  same test for the command line is `tests/shifu_questions/run.py`, and `notebook.py` beside it has one long
+  conversation beside a notebook.
+- **Approved examples.** A question with SQL that an admin checked. LakeDojo sends the ones that look like a new
+  question together with it, five at most, and only to a person who can read their tables. Shifu builds on them.
 
 ## How much Shifu sends
 

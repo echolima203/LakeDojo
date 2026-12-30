@@ -23,8 +23,10 @@ from . import (
     catalog,
     connections,
     costs,
+    dashboard_mail,
     dashboards,
     git_folders,
+    item_versions,
     jobs,
     metrics,
     notebooks,
@@ -35,12 +37,15 @@ from . import (
     samples,
     search,
     shifu,
+    shifu_feedback,
     shifu_files,
     shifu_memory,
     shifu_skills,
+    shifu_test,
     status,
     table_changes,
     table_history,
+    trash,
     web_access,
     workspace,
     workspaces,
@@ -91,12 +96,19 @@ def start(state) -> None:
         db.execute(
             "UPDATE runs SET status = 'failed', error = 'LakeDojo was restarted.' WHERE status = 'running'"
         )
+        db.execute(
+            """UPDATE shifu_tests SET status = 'failed', error = 'LakeDojo was restarted.', ended_at = now()
+               WHERE status = 'running'"""
+        )
         db.execute("UPDATE questions SET status = 'failed' WHERE status = 'running'")
     state.notices = notices.Notices(state)
+    state.shifu_tests = shifu_test.ShifuTests(state)
     state.jobs = jobs.Jobs(state)
     state.jobs.open()
     state.alerts = alerts.Alerts(state)
     state.alerts.open()
+    state.dashboard_mails = dashboard_mail.DashboardMails(state)
+    state.dashboard_mails.open()
     state.tidying = table_history.Tidying(state)
     state.tidying.open()
     state.apps = apps.Apps(state)
@@ -108,6 +120,7 @@ def stop(state) -> None:
     state.web_door.close()
     state.apps.close()
     state.alerts.close()
+    state.dashboard_mails.close()
     state.tidying.close()
     state.jobs.close()
     state.uploads.close()
@@ -118,8 +131,10 @@ def stop_everything(state) -> None:
     """Also what people are running, because a restore replaces what it works with."""
     state.apps.close()
     state.alerts.close()
+    state.dashboard_mails.close()
     state.tidying.close()
     state.jobs.close()
+    state.shifu_tests.stop()
     state.answers.close()
     state.cell_runs.close()
     state.runner.close()
@@ -174,6 +189,7 @@ app.include_router(catalog.router)
 app.include_router(connections.router)
 app.include_router(workspace.router)
 app.include_router(workspaces.router)
+app.include_router(item_versions.router)
 app.include_router(git_folders.router)
 app.include_router(notebooks.router)
 app.include_router(packages.router)
@@ -183,7 +199,10 @@ app.include_router(backups.router)
 app.include_router(dashboards.router)
 app.include_router(jobs.router)
 app.include_router(alerts.router)
+app.include_router(dashboard_mail.router)
 app.include_router(notices.router)
+app.include_router(shifu_feedback.router)
+app.include_router(shifu_test.router)
 app.include_router(shifu.router)
 app.include_router(shifu_files.router)
 app.include_router(shifu_skills.router)
@@ -192,6 +211,7 @@ app.include_router(metrics.router)
 app.include_router(presentations.router)
 app.include_router(table_changes.router)
 app.include_router(table_history.router)
+app.include_router(trash.router)
 app.include_router(search.router)
 app.include_router(costs.router)
 app.include_router(status.router)

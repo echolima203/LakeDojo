@@ -361,6 +361,10 @@ def test_take_offline_and_delete(admin, notes):
     deploy(admin, notes)
     assert [note["text"] for note in admin.get(f"{opened(admin, notes)}notes").json()] == ["stays"]
     admin.delete(f"/api/items/{notes['id']}").raise_for_status()
+    # What it keeps can come back with it from the trash.
+    assert admin.get(address).status_code in (403, 404)
+    assert notes["id"] in app.state.app_box.about()["kept"]
+    admin.delete(f"/api/trash/items/{notes['id']}").raise_for_status()
     assert notes["id"] not in app.state.app_box.about()["kept"]
 
 

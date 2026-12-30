@@ -93,7 +93,7 @@ def test_mistakes(shop):
         "CREATE VIEW open.x AS SELECT * FROM closed.nope": "no table called nope",
         "CREATE VIEW open.x AS SELECT $a": "Values with a $",
         "CREATE OR REPLACE VIEW open.v AS SELECT * FROM open.v": "read itself",
-        "CREATE VIEW open.Big AS SELECT 1 AS a; SELECT 2": "one statement",
+        "CREATE VIEW open.Big AS SELECT 1 AS a; SELECT nope": "Statement 2 of 2",
         "CREATE VIEW open._x AS SELECT 1 AS a": "in the view name",
         "CREATE VIEW closed.sales AS SELECT 1 AS a": "already a table",
         "CREATE OR REPLACE VIEW closed.sales AS SELECT 1 AS a": "already a table",
@@ -187,6 +187,9 @@ def test_catalog(shop, person):
     assert shop.delete("/api/schemas/open").status_code == 409
     assert shop.delete(page).status_code == 204
     assert shop.get(page).status_code == 404
+    assert "still in the trash" in shop.delete("/api/schemas/open").json()["detail"]
+    [thrown] = shop.get("/api/trash").json()["tables"]
+    assert shop.delete(f"/api/trash/tables/{thrown['id']}").status_code == 204
     assert shop.delete("/api/schemas/open").status_code == 204
 
 
@@ -236,7 +239,7 @@ def test_shifu_proposes_one(shop, claude):
     assert "no table called v" in error(shop, "SELECT * FROM open.v")
     rows(shop, "CREATE VIEW open.v AS SELECT 1 AS a")
     change, place, _, _ = propose(shop, claude, "DROP VIEW open.v")
-    assert (change["kind"], change["can_undo"]) == ("drop_view", False)
+    assert (change["kind"], change["can_undo"]) == ("drop_view", True)
     # It was replaced since the person looked.
     rows(shop, "CREATE OR REPLACE VIEW open.v AS SELECT 2 AS a")
     assert accept(shop, change, place).status_code == 412

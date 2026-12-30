@@ -7,7 +7,7 @@ import { DATABASES, TableIcon, ViewTag } from "./connected";
 import { formatSize, NAME_HINT, NAME_RULES, type Schema, type SchemaDetails, type Table, useData } from "./data";
 import { moment } from "./jobs";
 import { TableHistory } from "./table-history";
-import { DeleteDialog, Dialog, ErrorText, Field, Form } from "./ui";
+import { DeleteDialog, Dialog, ErrorText, Field, Form, TO_TRASH } from "./ui";
 
 const canWrite = (item: { access: Schema["access"] }) => item.access !== "read";
 
@@ -62,6 +62,11 @@ export function CatalogPage({ user }: { user: User }) {
         <h1>Catalog</h1>
         {(!!schemas?.length || databases.length > 0) && (
           <div className="buttons">
+            {editor && (
+              <Link to="/trash" className="button">
+                Trash
+              </Link>
+            )}
             <Link to="/metrics" className="button">
               Agreed metrics
             </Link>
@@ -460,6 +465,7 @@ export function TablePage() {
         <DeleteDialog
           what={`the ${kind} ${name}`}
           path={path}
+          note={TO_TRASH}
           onDone={(deleted) => (deleted ? navigate(`/catalog/${schema}`) : setOpen(undefined))}
         />
       )}

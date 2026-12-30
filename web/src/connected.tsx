@@ -21,6 +21,7 @@ export const DATABASES: Record<string, string> = {
   databricks: "Databricks",
   snowflake: "Snowflake",
   bigquery: "Google BigQuery",
+  odoo: "Odoo",
 };
 /** The kinds where every query costs money, and why. */
 export const COSTS: Record<string, string> = {

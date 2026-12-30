@@ -50,14 +50,14 @@ def show_metrics(user: User, db: Db):
     return list_metrics(db, user)
 
 
-def _try(state, user: dict, new: Metric) -> tuple[list[list[str]], str | None]:
-    """What it reads, and its first value now. A metric that doesn't work helps nobody."""
+def try_sql(state, user: dict, sql: str, what: str = "A metric") -> tuple[list[list[str]], str | None]:
+    """What it reads, and its first value now. A metric or an example that doesn't work helps nobody."""
     try:
-        statement = understand(new.sql)
+        statement = understand(sql)
         if statement.kind != "select":
-            raise LakeError("A metric can only read, so it needs a SELECT.")
+            raise LakeError(f"{what} can only read, so it needs a SELECT.")
         if statement.params:
-            raise LakeError("A metric can't have parameters such as $city.")
+            raise LakeError(f"{what} can't have parameters such as $city.")
     except LakeError as problem:
         raise HTTPException(422, str(problem)) from None
     reads = {
@@ -67,14 +67,14 @@ def _try(state, user: dict, new: Metric) -> tuple[list[list[str]], str | None]:
     }
     if not reads:
         raise HTTPException(422, "This SQL reads no table.")
-    result = run_and_record(state, user, uuid.uuid4(), new.sql)
+    result = run_and_record(state, user, uuid.uuid4(), sql)
     if result["status"] != "done":
         raise HTTPException(422, f"The SQL doesn't work: {result['error'] or 'it was stopped.'}")
     return sorted(map(list, reads)), result["rows"][0][0] if result["rows"] else None
 
 
 def _save(state, user: dict, new: Metric, metric_id: int | None = None) -> dict:
-    reads, value = _try(state, user, new)
+    reads, value = try_sql(state, user, new.sql)
     values = [text.replace("\x00", "") for text in (new.name, new.also, new.meaning, new.sql)]
     values += [Jsonb(reads), user["id"]]
     with state.pool.connection() as db:

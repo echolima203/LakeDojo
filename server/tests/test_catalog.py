@@ -183,6 +183,10 @@ def test_only_empty_schemas_are_deleted(admin):
     assert admin.delete("/api/schemas/sales").status_code == 409
     assert admin.delete("/api/schemas/sales/tables/people").status_code == 204
     assert admin.get("/api/schemas/sales/tables/people").status_code == 404
+    # The table is in the trash, and would lose its place.
+    assert admin.delete("/api/schemas/sales").status_code == 409
+    thrown = admin.get("/api/trash").json()["tables"]
+    admin.delete(f"/api/trash/tables/{thrown[0]['id']}").raise_for_status()
     assert admin.delete("/api/schemas/sales").status_code == 204
     assert names(admin) == []
     # The name can be used again.

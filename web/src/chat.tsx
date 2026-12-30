@@ -14,6 +14,7 @@ import { SafeMarkdown } from "./markdown";
 import { MemoryCard, type ProposedMemory } from "./memory";
 import { PresentationCard, type ProposedPresentation } from "./presentation";
 import { formatRows } from "./results";
+import { RateAnswer, type Rating } from "./quality";
 import { type Skill, useSkill } from "./skills";
 import { type ProposedChange, TableChangeCard } from "./table-change";
 import { ErrorText } from "./ui";
@@ -108,6 +109,8 @@ type Turn = {
   status: Status;
   events: Event[];
   files: ShifuFile[];
+  /** What the person said about the answer. */
+  rating?: Rating | null;
 };
 
 export type SavedChat = { id: number; title: string; tables: TableName[]; questions: Turn[]; running: string | null };
@@ -175,7 +178,7 @@ export function Chat({
   onRequestSent?: () => void;
   placeholder: string;
   note: ReactNode;
-  rules: FileRules;
+  rules: FileRules & { approves: boolean };
   /** A new chat was made. Its first answer is on its way. */
   onStarted: (id: number) => void;
   /** This is the page of Shifu. onStarted goes to the page of the new chat, so not when the person has left. */
@@ -376,6 +379,7 @@ export function Chat({
           key={turn.id}
           turn={turn}
           isLast={turn === turns.at(-1)}
+          approves={rules.approves}
           actions={actions}
           appActions={appActions}
           onUseCode={onUseCode}
@@ -452,18 +456,23 @@ export function Chat({
 function TurnView({
   turn,
   isLast,
+  approves,
   actions,
   appActions,
   onUseCode,
 }: {
   turn: Turn;
   isLast: boolean;
+  approves: boolean;
   actions?: NotebookActions;
   appActions?: AppActions;
   onUseCode?: (language: Code["language"], code: string) => void;
 }) {
   const results = new Map(turn.events.filter((event) => event.type === "result").map((result) => [result.id, result]));
   const last = turn.events.at(-1);
+  const worked = turn.events.findLast((event) => event.type === "sql" && results.get(event.id)?.status === "done") as
+    | Extract<Event, { type: "sql" }>
+    | undefined;
   const working =
     turn.status === "running" &&
     (last?.type === "sql" ? "Running the query…" : last?.type === "text" ? "Writing…" : "Thinking…");
@@ -547,6 +556,15 @@ function TurnView({
         {turn.status === "stopped" && <p className="muted">Stopped</p>}
         {turn.status === "failed" && !turn.events.some((event) => event.type === "error") && (
           <ErrorText>This answer was cut off. Ask again.</ErrorText>
+        )}
+        {turn.status === "done" && (
+          <RateAnswer
+            question={turn.id}
+            text={turn.question}
+            sql={worked?.sql}
+            saved={turn.rating}
+            approves={approves}
+          />
         )}
       </div>
     </>

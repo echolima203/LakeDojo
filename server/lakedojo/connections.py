@@ -41,7 +41,7 @@ Secret = Annotated[str, StringConstraints(max_length=10_000, pattern=r"^[^\x00]*
 
 Kind = Literal[
     "postgresql", "sqlserver", "mysql", "oracle", "db2", "hana", "databricks", "snowflake", "bigquery",
-    "s3", "gcs", "azure", "gdrive", "sharepoint", "rest",
+    "odoo", "s3", "gcs", "azure", "gdrive", "sharepoint", "rest",
 ]  # fmt: skip
 Place = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=r"^[^\x00-\x1f]*$")]
 """A database, or for files a folder. People can paste the long address of their browser."""
@@ -113,7 +113,7 @@ def remotes_for(state, user: dict, statement: Statement) -> dict[str, Remote]:
 
 
 def check(remote: Remote) -> None:
-    if not remote.database and remote.kind not in ("hana", "rest"):
+    if not remote.database and remote.kind not in ("hana", "odoo", "rest"):
         raise HTTPException(422, "Enter the name of the database, or of what holds the tables or files.")
     try:
         with remote.open() as session:

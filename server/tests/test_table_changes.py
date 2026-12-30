@@ -112,11 +112,13 @@ def test_other_columns_can_be_undone(shop, claude):
     assert rows(shop) == ALL
 
 
-def test_what_cannot_be_undone(shop, claude):
+def test_a_deleted_table_comes_back(shop, claude):
     change, place, *_ = propose(shop, claude, "DROP TABLE shop.sales")
-    assert (change["affected"], change["can_undo"]) == (3, False)
+    assert (change["affected"], change["can_undo"]) == (3, True)
     assert accept(shop, change, place).json()["state"] == "done"
-    assert "sales" not in shop.get("/api/schemas/shop").json()["tables"]
+    assert "sales" not in [table["name"] for table in shop.get("/api/schemas/shop").json()["tables"]]
+    assert shop.post(f"{place}/undo").json()["state"] == "undone"
+    assert len(rows(shop)) == 3
     assert shop.post(f"{place}/undo").status_code == 409
 
 
@@ -158,7 +160,7 @@ def test_wrong_proposals_go_back_to_claude(shop, claude):
     make_table(shop, "shop", "secret", SALES)
     for statement, expected in (
         ("SELECT 1", "Use run_sql"),
-        ("DELETE FROM shop.sales; DROP TABLE shop.sales", "LakeDojo can run"),
+        ("DELETE FROM shop.sales; DROP TABLE shop.sales", "one statement"),
         ("CREATE TABLE shop.sales AS SELECT 1 AS a", "already a table called sales"),
         ("UPDATE shop.sales SET town = 'x'", "town"),
         ("INSERT INTO shop.sales VALUES (1)", "3 columns"),
@@ -167,7 +169,7 @@ def test_wrong_proposals_go_back_to_claude(shop, claude):
         ("DROP TABLE shop.secret", "Not among the tables"),
         ("CREATE TABLE shop.b AS SELECT * FROM shop.secret", "Not among the tables"),
         ("CREATE TABLE shop.b AS SELECT * FROM remote_query('a', 'b')", "not a connected database"),
-        ("TRUNCATE shop.sales", "LakeDojo can run"),
+        ("ALTER TABLE shop.sales ADD COLUMN a INT", "A proposal is one"),
     ):
         change, _, heard, _ = propose(shop, claude, statement, tables=[["shop", "sales"]])
         assert change is None and expected in heard, (statement, heard)

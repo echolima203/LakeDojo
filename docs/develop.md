@@ -18,6 +18,7 @@ docker compose -f tests/services.yml up -d --wait
 pytest
 # The tests of MySQL only run after: docker compose -f tests/mysql.yml up -d --wait
 # The tests of Azure only run after: docker compose -f tests/azure.yml up -d --wait
+# The tests with a real Odoo only run after: docker compose -f tests/odoo.yml up -d --wait
 # The tests of SQL Server, Oracle, Db2 and SAP HANA only run after what tests/sql_server.yml,
 # tests/oracle.yml, tests/db2.yml and tests/hana.yml say about their licences.
 
@@ -26,6 +27,8 @@ cd ../web
 npm ci
 npm run dev
 ```
+
+[Release](release.md) says how to make images that people can download.
 
 `tests/upgrade.py` checks that an update of an older installation keeps everything.
 
