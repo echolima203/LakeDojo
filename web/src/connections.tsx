@@ -16,12 +16,13 @@ import {
 } from "./connected";
 import { NAME_HINT, NAME_RULES, type Schema, type SchemaDetails, suggestName, useData } from "./data";
 import { type Job, useSchedule } from "./jobs";
+import { connectionString, readConnectionString } from "./supabase";
 import { DeleteDialog, Dialog, ErrorText, Field, Form } from "./ui";
 import { aboutApi, addressOf, ApiFields, apiSettings, ApiRequests, readAddress } from "./web-api";
 
 type Encryption = "verified" | "required" | "none";
 
-type Kind = "postgresql" | "sqlserver" | "mysql" | "oracle" | "db2" | "hana" | "databricks" | "snowflake" | "bigquery" | "odoo" | "s3" | "azure" | "gcs" | "gdrive" | "sharepoint" | "rest";
+type Kind = "postgresql" | "supabase" | "sqlserver" | "mysql" | "oracle" | "db2" | "hana" | "databricks" | "snowflake" | "bigquery" | "odoo" | "s3" | "azure" | "gcs" | "supabase_storage" | "gdrive" | "sharepoint" | "rest";
 
 type Connection = {
   name: string;
@@ -38,6 +39,7 @@ type Connection = {
 
 const KINDS: Record<Kind, string> = {
   postgresql: "PostgreSQL",
+  supabase: "Supabase",
   sqlserver: "SQL Server",
   mysql: "MySQL or MariaDB",
   oracle: "Oracle",
@@ -50,6 +52,7 @@ const KINDS: Record<Kind, string> = {
   s3: "Amazon S3",
   azure: "Azure Blob Storage",
   gcs: "Google Cloud Storage",
+  supabase_storage: "Supabase Storage",
   gdrive: "Google Drive and Sheets",
   sharepoint: "SharePoint or OneDrive for Business",
   rest: "Web API (REST)",
@@ -73,6 +76,8 @@ type Labels = {
   web?: boolean;
   /** One field for the server, the port and the encryption, with this example in it. */
   address?: string;
+  /** One field for everything but the password, with this example in it. */
+  string?: string;
 };
 const DATABASE: Labels = {
   host: "Server",
@@ -112,7 +117,17 @@ const ODOO: Labels = {
   password: "API key",
   passwordHint: "Make one in Odoo, in the preferences of this user under Security. It is stored encrypted, and never shown again.",
 };
-const OWN: Partial<Record<Kind, Labels>> = { oracle: ORACLE, db2: DB2, hana: HANA, odoo: ODOO };
+const SUPABASE: Labels = {
+  string: "postgresql://postgres.abcd:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:5432/postgres",
+  host: "Connection string",
+  hostHint: "In Supabase, press Connect at the top of your project and copy the one of the Session pooler. Leave [YOUR-PASSWORD] in it as it is.",
+  database: "Database",
+  username: "User name",
+  password: "Database password",
+  passwordHint:
+    "Not the one that you sign in to Supabase with. You can set a new one there, in the database settings, but then every app that uses the old one stops working. It is stored encrypted, and never shown again.",
+};
+const OWN: Partial<Record<Kind, Labels>> = { supabase: SUPABASE, oracle: ORACLE, db2: DB2, hana: HANA, odoo: ODOO };
 const DATABRICKS: Labels = {
   host: "Address of the workspace",
   hostHint: "As your browser shows it, such as adb-1234567890.12.azuredatabricks.net.",
@@ -169,6 +184,17 @@ const STORAGE: Partial<Record<Kind, Labels>> = {
     databaseHint: "Such as my-bucket/reports. LakeDojo sees nothing outside this folder.",
     username: "Access ID of an HMAC key",
     password: "Secret of the HMAC key",
+  },
+  supabase_storage: {
+    address: "https://abcd.supabase.co",
+    host: "Address of the project",
+    hostHint: "Your project in Supabase shows it as the Project URL.",
+    database: "Bucket and folder",
+    databaseHint: "Such as reports/2026. LakeDojo sees nothing outside this folder.",
+    username: "Access key ID",
+    usernameHint: "Make an S3 access key in Supabase, in the settings of Storage.",
+    password: "Secret access key",
+    passwordHint: "This key opens all buckets of the project. It is stored encrypted, and never shown again.",
   },
   gdrive: {
     database: "Link of the folder",
@@ -271,8 +297,10 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
       <Form
         submit="Test and save"
         onCancel={() => onDone()}
-        action={async ({ name, port, password, address, ...values }) => {
-          const fixed = labels.address
+        action={async ({ name, port, password, address, string, ...values }) => {
+          const fixed = labels.string
+            ? readConnectionString(string)
+            : labels.address
             ? readAddress(address).server
             : labels.web
               ? { host: values.host.replace(/^\s*https?:\/\//, "").split("/")[0].trim(), encryption: "verified" }
@@ -323,7 +351,27 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
             required
           />
         )}
-        {!webApi && labels.host && !labels.address && (
+        {labels.string && (
+          <Field
+            label={labels.host!}
+            name="string"
+            defaultValue={connection && connectionString(connection)}
+            placeholder={labels.string}
+            hint={labels.hostHint}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2000}
+            required
+          />
+        )}
+        {kind === "supabase" && (
+          <p className="notice">
+            The user <code>postgres</code> can also read the accounts and secrets of your project, and so can everyone
+            who may use this connection. For more people than yourself, make a user that only reads your own tables.
+            LakeDojo's guide to connections shows how.
+          </p>
+        )}
+        {!webApi && labels.host && !labels.address && !labels.string && (
           <>
             <Field
               key={`host ${kind}`}
@@ -351,6 +399,7 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
           </>
         )}
         {!webApi && (<>
+        {!labels.string && (<>
         <Field
           label={labels.database}
           name="database"
@@ -369,6 +418,7 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
           maxLength={255}
           required
         />
+        </>)}
         <Field
           label={labels.password}
           name="password"
@@ -383,7 +433,7 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
           required={!connection}
         />
         </>)}
-        {!webApi && labels.host && !labels.web && !labels.address && (
+        {!webApi && labels.host && !labels.web && !labels.address && !labels.string && (
           <label className="field">
             <b>Encryption</b>
             <select key={kind} name="encryption" defaultValue={connection?.encryption ?? (storage ? "verified" : "required")}>

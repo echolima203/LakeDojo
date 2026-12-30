@@ -1,0 +1,120 @@
+# Supabase for tests/test_supabase.py, which is skipped without it. It is free, and needs no key: the same
+# database, pooler and storage as in the cloud, without the parts that LakeDojo doesn't use.
+#
+#   docker compose -f tests/supabase.yml up -d --wait
+#
+# The passwords and keys are throwaway test values.
+name: lakedojo-supabase
+
+services:
+  database:
+    image: supabase/postgres:17.6.1.136
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PASSWORD: test-only
+      PGPASSWORD: test-only
+      POSTGRES_DB: postgres
+    configs: [{ source: roles, target: /docker-entrypoint-initdb.d/init-scripts/99-roles.sql }]
+    ports: ["127.0.0.1:59000:5432"]
+    healthcheck:
+      # Over the network, because it answers there only after its first start is done.
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-U", "supabase_admin", "-d", "_supabase", "-c", "SELECT 1"]
+      interval: 2s
+      retries: 60
+
+  # What the "Session pooler" and the "Transaction pooler" of a project are.
+  pooler:
+    image: supabase/supavisor:2.10.6
+    depends_on:
+      database: { condition: service_healthy }
+    environment:
+      PORT: 4000
+      DATABASE_URL: ecto://supabase_admin:test-only@database:5432/_supabase
+      CLUSTER_POSTGRES: "true"
+      SECRET_KEY_BASE: test-only-test-only-test-only-test-only-test-only-test-only-test-only
+      VAULT_ENC_KEY: test-only-test-only-test-only-32
+      API_JWT_SECRET: test-only
+      METRICS_JWT_SECRET: test-only
+      REGION: local
+      RLIMIT_NOFILE: 1000
+      ERL_AFLAGS: -proto_dist inet_tcp
+    configs: [{ source: project, target: /etc/pooler/project.exs }]
+    command:
+      - /bin/sh
+      - -c
+      - /app/bin/migrate && /app/bin/supavisor eval 'Code.eval_file("/etc/pooler/project.exs")' && /app/bin/server
+    ports: ["127.0.0.1:59432:5432", "127.0.0.1:59543:6543"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "--head", "-o", "/dev/null", "http://127.0.0.1:4000/api/health"]
+      interval: 2s
+      retries: 60
+
+  storage:
+    image: supabase/storage-api:v1.112.8
+    depends_on:
+      database: { condition: service_healthy }
+    environment:
+      AUTH_JWT_SECRET: test-only-test-only-test-only-test-only
+      DATABASE_URL: postgres://supabase_storage_admin:test-only@database:5432/postgres
+      FILE_SIZE_LIMIT: 52428800
+      STORAGE_BACKEND: file
+      GLOBAL_S3_BUCKET: files
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: project
+      REGION: eu-central-1
+      S3_PROTOCOL_ACCESS_KEY_ID: test-only-key
+      S3_PROTOCOL_ACCESS_KEY_SECRET: test-only-secret
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5000/status"]
+      interval: 2s
+      retries: 60
+
+  # A project has everything behind one address, and the storage in it at /storage/v1.
+  address:
+    image: nginx:1.29-alpine
+    depends_on:
+      storage: { condition: service_healthy }
+    configs: [{ source: address, target: /etc/nginx/conf.d/default.conf }]
+    ports: ["127.0.0.1:59500:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/storage/v1/status"]
+      interval: 2s
+      retries: 30
+
+configs:
+  address:
+    content: |
+      server {
+        listen 80;
+        client_max_body_size 50m;
+        location /storage/v1/ {
+          proxy_pass http://storage:5000/;
+          proxy_set_header Host $$http_host;
+          proxy_set_header X-Forwarded-Prefix /storage/v1;
+        }
+      }
+  roles:
+    content: |
+      ALTER USER pgbouncer WITH PASSWORD 'test-only';
+      ALTER USER supabase_storage_admin WITH PASSWORD 'test-only';
+      CREATE DATABASE _supabase WITH OWNER supabase_admin;
+      \c _supabase
+      CREATE SCHEMA _supavisor AUTHORIZATION supabase_admin;
+  project:
+    content: |
+      {:ok, _} = Application.ensure_all_started(:supavisor)
+      %{rows: [[found]]} = Supavisor.Repo.query!("select version()")
+      {:ok, version} = Supavisor.Helpers.parse_pg_version(found)
+      params = %{
+        "external_id" => "testproject", "db_host" => "database", "db_port" => "5432", "db_database" => "postgres",
+        "require_user" => false, "auth_query" => "SELECT * FROM pgbouncer.get_auth($$1)",
+        "default_max_clients" => "100", "default_pool_size" => "5",
+        "default_parameter_status" => %{"server_version" => version},
+        "users" => [%{"db_user" => "pgbouncer", "db_password" => "test-only", "mode_type" => "transaction",
+          "pool_size" => "5", "is_manager" => true}]
+      }
+      if !Supavisor.Tenants.get_tenant_by_external_id(params["external_id"]) do
+        {:ok, _} = Supavisor.Tenants.create_tenant(params)
+      end

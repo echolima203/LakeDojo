@@ -60,6 +60,16 @@ COLUMNS = """
 
 
 def connect(remote: "Remote", minutes: float) -> "Session":
+    return Session(remote.name, sign_in(remote, minutes))
+
+
+def sign_in(remote: "Remote", minutes: float, **more) -> psycopg.Connection:
+    """`more` are settings of the driver that take the place of the usual ones."""
+    settings = {
+        "sslmode": SSL_MODES[remote.encryption],
+        "sslrootcert": "system" if remote.encryption == "verified" else "",
+        "options": f"-c default_transaction_read_only=on -c statement_timeout={int(minutes * 60_000)}",
+    }
     try:
         con = psycopg.connect(
             host=remote.host,
@@ -67,17 +77,15 @@ def connect(remote: "Remote", minutes: float) -> "Session":
             dbname=remote.database,
             user=remote.username,
             password=remote.password,
-            sslmode=SSL_MODES[remote.encryption],
-            sslrootcert="system" if remote.encryption == "verified" else "",
             connect_timeout=CONNECT_SECONDS,
             application_name="LakeDojo",
             client_encoding="utf8",
-            options=f"-c default_transaction_read_only=on -c statement_timeout={int(minutes * 60_000)}",
+            **settings | more,
         )
     except (psycopg.Error, UnicodeError) as error:
         raise ConnectionError(str(error).strip()) from None
     con.read_only = True
-    return Session(remote.name, con)
+    return con
 
 
 DIALECT = Dialect(

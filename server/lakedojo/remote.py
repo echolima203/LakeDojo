@@ -18,12 +18,14 @@ from . import (
     remote_snowflake,
     remote_sql_server,
     remote_storage,
+    remote_supabase,
 )
 from .lake import LakeError
 from .remote_base import Session
 
 OPEN = {
     "postgresql": remote_postgresql.connect,
+    "supabase": remote_supabase.connect,
     "sqlserver": remote_sql_server.connect,
     "mysql": remote_mysql.connect,
     "oracle": remote_oracle.connect,
@@ -38,11 +40,13 @@ OPEN = {
     "azure": remote_storage.connect,
     "gdrive": remote_storage.connect,
     "sharepoint": remote_storage.connect,
+    "supabase_storage": remote_storage.connect,
     "rest": remote_rest.connect,
 }
 
 DATABASES = {
     "postgresql": "PostgreSQL",
+    "supabase": "Supabase",
     "sqlserver": "SQL Server",
     "mysql": "MySQL or MariaDB",
     "oracle": "Oracle",

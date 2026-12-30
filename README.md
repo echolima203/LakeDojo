@@ -20,7 +20,7 @@ copy of data that matters, and don't put it on the open internet without reading
 - **Catalog**: turn CSV, Excel, Parquet and JSON files into tables, choose who sees which schema, and
   go back to an older version of a table.
 - **Connections**: read PostgreSQL, SQL Server, MySQL, MariaDB, Oracle, Db2, SAP HANA, Databricks,
-  Snowflake, BigQuery, Odoo, cloud storage, Google Drive, SharePoint and web APIs, with or without a copy.
+  Snowflake, BigQuery, Supabase, Odoo, cloud storage, Google Drive, SharePoint and web APIs, with or without a copy.
 - **SQL editor and notebooks**: SQL, Python and Rust cells that use each other's results, with charts and
   maps. Notebooks from Jupyter and Databricks can be imported, and most SQL from Databricks runs as it is.
 - **Undo**: a trash for deleted tables, queries and notebooks, and the earlier versions of each of them.

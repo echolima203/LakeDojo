@@ -40,8 +40,8 @@ Secret = Annotated[str, StringConstraints(max_length=10_000, pattern=r"^[^\x00]*
 
 
 Kind = Literal[
-    "postgresql", "sqlserver", "mysql", "oracle", "db2", "hana", "databricks", "snowflake", "bigquery",
-    "odoo", "s3", "gcs", "azure", "gdrive", "sharepoint", "rest",
+    "postgresql", "supabase", "sqlserver", "mysql", "oracle", "db2", "hana", "databricks", "snowflake",
+    "bigquery", "odoo", "s3", "gcs", "azure", "supabase_storage", "gdrive", "sharepoint", "rest",
 ]  # fmt: skip
 Place = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000, pattern=r"^[^\x00-\x1f]*$")]
 """A database, or for files a folder. People can paste the long address of their browser."""

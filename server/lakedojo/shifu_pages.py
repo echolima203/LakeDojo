@@ -149,6 +149,11 @@ def _connection(state, db, user, name) -> Page:
             f"It reads a {kind} database. In any SQL, its tables are {found['name']}.schema.table, without a "
             f"copy. remote_query('{found['name']}', '...') sends it a query in the language of {kind}."
         )
+        if found["kind"] == "supabase":
+            how += (
+                " That is PostgreSQL. The schemas that Supabase made for itself, such as auth and storage, "
+                "are not in the list of tables."
+            )
         if found["kind"] in PAID:
             how += f" {PAID[found['kind']]} For a table that is used often, copying it once a day costs less."
     elif found["kind"] == "rest":

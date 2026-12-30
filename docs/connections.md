@@ -1,7 +1,7 @@
 # Connections
 
-A connection reads the tables of another database, or files in the cloud. PostgreSQL, SQL
-Server, MySQL, MariaDB, Oracle, Db2, SAP HANA, Databricks, Snowflake, Google BigQuery, Odoo, Amazon S3, Azure Blob Storage, Google Cloud Storage, Google Drive and
+A connection reads the tables of another database, or files in the cloud. PostgreSQL, Supabase, SQL
+Server, MySQL, MariaDB, Oracle, Db2, SAP HANA, Databricks, Snowflake, Google BigQuery, Odoo, Amazon S3, Azure Blob Storage, Google Cloud Storage, Supabase Storage, Google Drive and
 Sheets, SharePoint, OneDrive for Business and web APIs work today. Admins make connections and choose who can use them.
 
 - **Use the tables where they are.** All tables of a connected database are in the Catalog by
@@ -58,7 +58,7 @@ Sheets, SharePoint, OneDrive for Business and web APIs work today. Admins make c
   SELECT * FROM remote_files('drive', 'Budget 2026.gsheet')
   ```
 
-LakeDojo never writes there. In PostgreSQL, MySQL, Oracle and SAP HANA its sessions are read-only. SQL
+LakeDojo never writes there. In PostgreSQL, Supabase, MySQL, Oracle and SAP HANA its sessions are read-only. SQL
 Server has no such sessions, so there the server first checks that a query is a single `SELECT`, and LakeDojo
 never commits. In Databricks and Snowflake each query runs as a part of a `SELECT`, where nothing
 else fits. BigQuery first tells LakeDojo what a query would do, and only a `SELECT` goes on. In Odoo, LakeDojo only calls
@@ -68,6 +68,27 @@ everyone who may use the connection can read all that the account can read.
 
 - **PostgreSQL**: a `numeric` column without a fixed precision becomes a normal decimal
   number, with about 15 digits.
+- **Supabase**: in Supabase, press Connect at the top of your project, copy the connection string of the
+  **Session pooler** and paste it as it is. The password of the database goes in its own field. The direct
+  connection has another string, which works only over IPv6 unless you pay for an IPv4 address.
+  - Encryption is always on, and LakeDojo checks the certificate of Supabase.
+  - The schemas that Supabase made for itself, such as `auth` and `storage`, are not in the list. **That only
+    hides them.** The user `postgres` can read them, with the accounts of your app and the secrets in the vault,
+    and so can everyone who may use the connection. For other people, make a user that reads only your own
+    tables. Run this in the SQL editor of Supabase, with a password of your own:
+
+    ```sql
+    CREATE ROLE lakedojo_reader LOGIN PASSWORD 'choose-a-long-one' BYPASSRLS;
+    GRANT USAGE ON SCHEMA public TO lakedojo_reader;
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO lakedojo_reader;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO lakedojo_reader;
+    ```
+
+    Then change `postgres.` at the start of the connection string to `lakedojo_reader.`, and keep the rest.
+    Without `BYPASSRLS`, tables with row level security look empty.
+  - A free project that nobody uses is paused by Supabase after some time. Start it again there.
+  - For a Supabase on your own server, use its connection string too. Put `?sslmode=disable` at the end when
+    it has no encryption.
 - **SQL Server**: sign in with a SQL Server account, because Windows and Entra accounts don't
   work yet. For a named instance, enter its port. Times keep 6 digits after the second.
 - **MySQL and MariaDB**: days that don't exist, such as `0000-00-00`, become empty. `tinyint(1)`
@@ -127,6 +148,9 @@ everyone who may use the connection can read all that the account can read.
   signature of the container with only Read and List.
 - **Google Cloud Storage**: needs an HMAC key, from Settings, Interoperability in the Google
   Cloud console, for an account with the role Storage Object Viewer.
+- **Supabase Storage**: needs the address of the project and an S3 access key, which you make in Supabase in the
+  settings of Storage. Such a key opens all buckets and can also write, but LakeDojo only reads, and only in the
+  bucket or folder that you enter.
 - **Google Drive and Sheets**: in the Google Cloud console, turn on the Google Drive API, make
   a service account and make a JSON key for it. Then share the folder with the email address
   of that account. Google gives sheets up to 10 MB; save larger ones as CSV in the folder.

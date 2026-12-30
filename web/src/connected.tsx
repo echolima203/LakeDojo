@@ -13,6 +13,7 @@ export type RemoteColumn = { name: string; type: string; kind: "time" | "number"
 /** The kinds of connections that hold tables, whose tables have a name in any SQL. */
 export const DATABASES: Record<string, string> = {
   postgresql: "PostgreSQL",
+  supabase: "Supabase",
   sqlserver: "SQL Server",
   mysql: "MySQL or MariaDB",
   oracle: "Oracle",

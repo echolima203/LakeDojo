@@ -90,6 +90,9 @@ class S3:
         self.bucket, self.folder = _parts(remote)
         self.tls = remote.encryption != "none"
         self.host = remote.host if remote.port == (443 if self.tls else 80) else _with_port(remote)
+        if remote.kind == "supabase_storage":
+            # The storage is one of several services at the address of a project.
+            self.host += "/storage/v1/s3"
         self.region = "us-east-1"
         self.amazon = remote.host.endswith((".amazonaws.com", ".amazonaws.com.cn"))
         if self.amazon:

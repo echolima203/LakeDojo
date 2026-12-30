@@ -59,7 +59,12 @@ CHECKS = [
     ("os.listdir('/work/python')", "PermissionError"),
     ("socket.socket(socket.AF_UNIX).connect('/run/lakedojo/notebooks.sock')", "PermissionError"),
     ("open('/app/new', 'w')", "Read-only file system"),
-    ("print(sorted(os.listdir('/sys/class/net')))", "['lo']"),
+    # Docker Desktop also shows devices that are switched off, and "bonding_masters", which is only a file.
+    (
+        "[n for n in os.listdir('/sys/class/net') if os.path.isdir(f'/sys/class/net/{n}') "
+        "and int(open(f'/sys/class/net/{n}/flags').read(), 16) & 1]",
+        "['lo']",
+    ),
     ("socket.create_connection(('1.1.1.1', 443), 3)", "Network is unreachable"),
     ("socket.gethostbyname('database')", "gaierror"),
     ("socket.socket(socket.AF_UNIX).connect('/run/lakedojo/web/web.sock')", "PermissionError"),

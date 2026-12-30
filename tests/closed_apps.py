@@ -61,9 +61,10 @@ CHECKS = [
     (f"socket.socket(socket.AF_UNIX).connect('/run/lakedojo-apps/on/{one}/app.sock')", "PermissionError"),
     ("socket.socket(socket.AF_UNIX).connect('/run/lakedojo-apps/apps.sock')", "PermissionError"),
     ("open('/app/new', 'w')", "Read-only file system"),
-    # Some systems, such as Docker Desktop, also show devices that are switched off.
+    # Docker Desktop also shows devices that are switched off, and "bonding_masters", which is only a file.
     (
-        "[n for n in os.listdir('/sys/class/net') if int(open(f'/sys/class/net/{n}/flags').read(), 16) & 1]",
+        "[n for n in os.listdir('/sys/class/net') if os.path.isdir(f'/sys/class/net/{n}') "
+        "and int(open(f'/sys/class/net/{n}/flags').read(), 16) & 1]",
         "['lo']",
     ),
     ("socket.create_connection(('1.1.1.1', 443), 3)", "Network is unreachable"),

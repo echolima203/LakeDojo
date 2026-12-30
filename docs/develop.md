@@ -19,6 +19,7 @@ pytest
 # The tests of MySQL only run after: docker compose -f tests/mysql.yml up -d --wait
 # The tests of Azure only run after: docker compose -f tests/azure.yml up -d --wait
 # The tests with a real Odoo only run after: docker compose -f tests/odoo.yml up -d --wait
+# The tests with a real Supabase only run after: docker compose -f tests/supabase.yml up -d --wait
 # The tests of SQL Server, Oracle, Db2 and SAP HANA only run after what tests/sql_server.yml,
 # tests/oracle.yml, tests/db2.yml and tests/hana.yml say about their licences.
 
