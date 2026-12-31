@@ -73,7 +73,8 @@ def for_question(db: psycopg.Connection, user: dict, chosen: list, settings: dic
     if not settings["connected"]:
         return Connected(off=True)
     rows = db.execute(CONNECTIONS + " ORDER BY c.name", who(user))
-    kinds = {row["name"]: row["kind"] for row in rows if row["kind"] in DATABASES}
+    reading = [row for row in rows if row["kind"] in DATABASES and not row["write_schemas"]]
+    kinds = {row["name"]: row["kind"] for row in reading}
     if not chosen:
         return Connected(kinds, max_paid=settings["paid_queries"])
     only = {tuple(part.lower() for part in table) for table in chosen if len(table) == 3}

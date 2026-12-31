@@ -1,4 +1,4 @@
-"""Reads from another database. It never writes there.
+"""Reads from another database. It never writes there. For that there is only postgres_writer.py.
 
 Nothing here checks who is asking: callers must check access first.
 """

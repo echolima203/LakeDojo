@@ -1,6 +1,9 @@
 # "python" leaves out Rust cells, which makes the installation smaller and faster.
 ARG NOTEBOOKS=rust
 
+# Everything that runs in the end is copied with --chmod. Otherwise the files keep the rights that they
+# have here, and with a strict umask only their owner could read them, who doesn't exist in the image.
+
 FROM node:22-alpine AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -22,9 +25,9 @@ RUN cargo fetch --locked --manifest-path runner/Cargo.toml \
  && cargo build --release --locked --manifest-path runner/Cargo.toml --target-dir /tmp/runner \
  && sh licences.sh "$CARGO_HOME/registry" licenses \
  && install -D /tmp/runner/release/lakedojo-rust bin/lakedojo-rust && rm -rf /tmp/runner runner
-COPY notebooks/rust/lakedojo lakedojo
-COPY notebooks/rust/evcxr.toml ./
-COPY notebooks/rust/crates.lock built/Cargo.lock
+COPY --chmod=755 notebooks/rust/lakedojo lakedojo
+COPY --chmod=755 notebooks/rust/evcxr.toml ./
+COPY --chmod=755 notebooks/rust/crates.lock built/Cargo.lock
 # The compiler must stay at this path, or everything would be compiled again.
 RUN mv "$(rustc --print sysroot)" toolchain && ln -s toolchain/lib/rustlib/*-linux-gnu/lib std
 ENV PATH=/opt/rust/toolchain/bin:/usr/bin:/bin CARGO_HOME=/opt/rust/cargo LD_LIBRARY_PATH=/opt/rust/std
@@ -46,9 +49,9 @@ COPY notebooks/requirements.txt ./
 # Some packages that people add, such as lightgbm, need this library from the system.
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements.txt
-COPY LICENSE NOTICE licences.py /licenses/
+COPY --chmod=755 LICENSE NOTICE licences.py /licenses/
 RUN python /licenses/licences.py
-COPY notebooks/server.py notebooks/lakedojo_notebook.py notebooks/unpack.py notebooks/web_door.py ./
+COPY --chmod=755 notebooks/server.py notebooks/lakedojo_notebook.py notebooks/unpack.py notebooks/web_door.py ./
 CMD ["python", "server.py"]
 
 FROM notebooks-python AS notebooks-rust
@@ -66,8 +69,8 @@ RUN pip install --no-cache-dir -r apps-requirements.txt && python /licenses/lice
 # Plotly loads the shapes for its maps from the internet, which apps don't have. lakedojo_page.py has them.
 RUN file=$(grep -rl "https://cdn.plot.ly/un/" "$(python -c 'import streamlit; print(streamlit.__path__[0])')/static") \
     && sed -i "s|https://cdn.plot.ly/un/|_lakedojo/maps/|" $file
-COPY notebooks/apps.py notebooks/keep.py ./
-COPY notebooks/in_app ./in_app
+COPY --chmod=755 notebooks/apps.py notebooks/keep.py ./
+COPY --chmod=755 notebooks/in_app ./in_app
 RUN python -m compileall -q in_app
 CMD ["python", "apps.py"]
 
@@ -78,9 +81,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY server/install_extensions.py ./
 ENV LAKEDOJO_DUCKDB_EXTENSIONS=/app/duckdb_extensions
 RUN python install_extensions.py
-COPY server/lakedojo ./lakedojo
-COPY --from=web /web/dist ./web
-COPY LICENSE NOTICE licences.py /licenses/
+COPY --chmod=755 server/lakedojo ./lakedojo
+COPY --chmod=755 --from=web /web/dist ./web
+COPY --chmod=755 LICENSE NOTICE licences.py /licenses/
 RUN python /licenses/licences.py
 RUN useradd --system --uid 10001 lakedojo && install -d -o lakedojo -m 700 /backups
 USER lakedojo

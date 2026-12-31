@@ -7,6 +7,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Send as SendIcon,
   Square,
   Trash2,
   X,
@@ -19,6 +20,7 @@ import { ItemIcon } from "./item-icon";
 import { type Output, OutputView } from "./output";
 import { type Notify, useNotify } from "./notify";
 import { formatSeconds } from "./results";
+import { type Send, SendFields, sendMode, sendName } from "./send";
 import { DeleteDialog, Dialog, ErrorText, Field, Form } from "./ui";
 
 export type Schedule =
@@ -38,6 +40,7 @@ type Run = {
   created_at: string;
   seconds: number | null;
   git_commit?: string | null;
+  rows_sent?: number | null;
 };
 
 export type Job = {
@@ -49,19 +52,21 @@ export type Job = {
   next_run_at: string | null;
   notify: Notify;
   from_git: boolean;
-  steps: { item_id: number | null; name: string; kind: Item["kind"] | null }[];
+  steps: { item_id: number | null; name: string; kind: Item["kind"] | "send" | null; send: Send | null }[];
   last_run: Run | null;
 };
 
 type RunDetails = Run & {
   steps: {
     position: number;
-    kind: Item["kind"];
+    kind: Item["kind"] | "send";
     name: string;
     status: Status;
     error: string | null;
     seconds: number | null;
-    cells: { type: "sql" | "python" | "rust"; source: string; status: Status; seconds: number; outputs: Output[] }[];
+    /** Only for a table that was sent. It stays when the run no longer keeps what it showed. */
+    rows_sent: number | null;
+    cells: { type: "sql" | "python" | "rust" | "send"; source: string; status: Status; seconds: number; outputs: Output[] }[];
   }[];
 };
 
@@ -74,7 +79,8 @@ const STATUS: Record<Status, string> = {
   skipped: "Skipped",
 };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const LANGUAGES = { sql: "SQL", python: "Python", rust: "Rust" };
+const LANGUAGES = { sql: "SQL", python: "Python", rust: "Rust", send: "Send" };
+const rowsSent = (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "row" : "rows"} sent`;
 const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const isActive = (run?: Run | null) => run?.status === "waiting" || run?.status === "running";
@@ -195,6 +201,7 @@ export function JobPage({ user }: { user: User }) {
   const [problem, setProblem] = useState("");
   const navigate = useNavigate();
   const canChange = user.role !== "viewer";
+  const sends = job?.steps.some((step) => step.send) || runs.data?.some((run) => run.rows_sent != null);
 
   async function act(path: string, method: string, body?: unknown) {
     setProblem("");
@@ -260,7 +267,12 @@ export function JobPage({ user }: { user: User }) {
           <li key={i}>
             <span className="muted">{i + 1}</span>
             <ItemIcon kind={step.kind} />
-            {step.item_id && step.kind ? (
+            {step.send ? (
+              <span>
+                Send {sendName(step.send)} <span className="muted">{sendMode(step.send)}</span>
+                {!step.send.connection && <span className="error"> Edit the job and choose another connection.</span>}
+              </span>
+            ) : step.item_id && step.kind && step.kind !== "send" ? (
               <Link to={itemLink({ id: step.item_id, kind: step.kind })}>{step.name}</Link>
             ) : (
               <span className="error">{step.name} was deleted</span>
@@ -280,6 +292,7 @@ export function JobPage({ user }: { user: User }) {
                 <th>Started</th>
                 <th>Result</th>
                 <th className="number">Time</th>
+                {sends && <th className="number">Rows sent</th>}
                 <th>By</th>
                 <th>Error</th>
               </tr>
@@ -298,6 +311,7 @@ export function JobPage({ user }: { user: User }) {
                     <StatusTag run={run} />
                   </td>
                   <td className="number">{run.seconds === null ? "" : formatSeconds(run.seconds)}</td>
+                  {sends && <td className="number">{run.rows_sent?.toLocaleString("en-US")}</td>}
                   <td>{run.scheduled ? "Schedule" : "You"}</td>
                   <td className="run-error">{run.error?.split("\n").filter(Boolean).at(-1)}</td>
                 </tr>
@@ -335,7 +349,7 @@ export function JobRunPage() {
   const { data: run, error, reload } = useFresh<RunDetails>(`/jobs/${id}/runs/${runId}`, isActive);
   const [problem, setProblem] = useState("");
   if (!run || !job.data) return <ErrorText>{error || job.error}</ErrorText>;
-  const nothingKept = !isActive(run) && run.status === "done" && run.steps.every((step) => step.cells.length === 0);
+  const nothingKept = !isActive(run) && run.status === "done" && run.steps.every((step) => step.cells.length === 0 && step.rows_sent === null);
   return (
     <>
       <nav className="path folder-path" aria-label="Path">
@@ -379,6 +393,7 @@ export function JobRunPage() {
             <ItemIcon kind={step.kind} /> {step.name}{" "}
             <StatusTag run={step} />
             {step.seconds !== null && <small className="muted">{formatSeconds(step.seconds)}</small>}
+            {step.rows_sent !== null && <small className="muted">{rowsSent(step.rows_sent)}</small>}
           </h2>
           {step.error && !step.cells.some((cell) => cell.outputs.some((output) => output.type === "error")) && (
             <ErrorText>{step.error}</ErrorText>
@@ -509,7 +524,9 @@ function JobDialog({ job, onDone }: { job?: Job; onDone: (saved?: Job) => void }
   const items = useData<Item[]>("/items");
   const git = useData<unknown[]>("/git");
   const [fromGit, setFromGit] = useState(job?.from_git ?? false);
-  const [steps, setSteps] = useState<number[]>(job?.steps.flatMap((step) => step.item_id ?? []) ?? []);
+  const [steps, setSteps] = useState<(number | Send)[]>(job?.steps.flatMap((step) => step.send ?? step.item_id ?? []) ?? []);
+  /** The place of the step to send a table that is open now. After the last one for a new step. */
+  const [sending, setSending] = useState<number>();
   const schedule = useSchedule(job);
   const notify = useNotify(job?.notify, "When it fails", "Also tell me when it is done");
   const move = (at: number, by: 1 | -1) => setSteps(steps.toSpliced(at, 1).toSpliced(at + by, 0, steps[at]));
@@ -520,6 +537,7 @@ function JobDialog({ job, onDone }: { job?: Job; onDone: (saved?: Job) => void }
         submit={job ? "Save" : "Create"}
         onCancel={() => onDone()}
         action={async (values) => {
+          if (sending !== undefined) throw new Error("Finish or cancel the step that sends a table first.");
           if (steps.length === 0) throw new Error("Add at least one step.");
           const body = { name: values.name, steps, ...schedule.read(values), paused: job?.paused ?? false, notify: notify.value, from_git: fromGit };
           onDone(await (job ? api<Job>(`/jobs/${job.id}`, "PUT", body) : api<Job>("/jobs", "POST", body)));
@@ -530,24 +548,32 @@ function JobDialog({ job, onDone }: { job?: Job; onDone: (saved?: Job) => void }
           <b id="job-steps">Steps, one after another</b>
           {steps.length > 0 && (
             <ol className="card list steps" aria-labelledby="job-steps">
-              {steps.map((id, i) => {
-                const name = items.data?.find((item) => item.id === id)?.name ?? "";
+              {steps.map((step, i) => {
+                const name =
+                  typeof step === "number"
+                    ? (items.data?.find((item) => item.id === step)?.name ?? "")
+                    : `Send ${sendName(step)}`;
                 return (
                   <li key={i}>
                     <span className="grow">{name}</span>
-                    <button type="button" className="icon" aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                    {typeof step !== "number" && (
+                      <button type="button" className="icon" aria-label={`Change ${name}`} onClick={() => setSending(i)}>
+                        <Pencil size={16} />
+                      </button>
+                    )}
+                    <button type="button" className="icon" aria-label={`Move ${name} up`} disabled={i === 0 || sending !== undefined} onClick={() => move(i, -1)}>
                       <ArrowUp size={16} />
                     </button>
                     <button
                       type="button"
                       className="icon"
                       aria-label={`Move ${name} down`}
-                      disabled={i === steps.length - 1}
+                      disabled={i === steps.length - 1 || sending !== undefined}
                       onClick={() => move(i, 1)}
                     >
                       <ArrowDown size={16} />
                     </button>
-                    <button type="button" className="icon" aria-label={`Remove ${name}`} onClick={() => setSteps(steps.toSpliced(i, 1))}>
+                    <button type="button" className="icon" aria-label={`Remove ${name}`} disabled={sending !== undefined} onClick={() => setSteps(steps.toSpliced(i, 1))}>
                       <X size={16} />
                     </button>
                   </li>
@@ -573,6 +599,20 @@ function JobDialog({ job, onDone }: { job?: Job; onDone: (saved?: Job) => void }
               </optgroup>
             ))}
           </select>
+          {sending === undefined ? (
+            <button type="button" className="add-send" onClick={() => setSending(steps.length)}>
+              <SendIcon size={16} /> Send a table to Postgres
+            </button>
+          ) : (
+            <SendFields
+              key={sending}
+              send={steps[sending] as Send | undefined}
+              onDone={(send) => {
+                if (send) setSteps(steps.toSpliced(sending, 1, send));
+                setSending(undefined);
+              }}
+            />
+          )}
         </div>
         {(fromGit || (git.data?.length ?? 0) > 0) && (
           <label className="choice">
@@ -580,7 +620,7 @@ function JobDialog({ job, onDone }: { job?: Job; onDone: (saved?: Job) => void }
             <span>
               Run the newest version from Git
               <small className="muted">
-                The steps must be in a Git folder. Changes that are not committed do not run. Everyone who can push to
+                The queries and notebooks must be in a Git folder. Changes that are not committed do not run. Everyone who can push to
                 the branch can change what runs with your access.
               </small>
             </span>

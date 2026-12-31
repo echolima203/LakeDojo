@@ -45,8 +45,8 @@ function DescriptionDialog({ path, value, onDone }: { path: string; value: strin
 
 export function CatalogPage({ user }: { user: User }) {
   const { data: schemas, error } = useData<Schema[]>("/schemas");
-  const connections = useData<{ name: string; kind: string; database: string; owner: string }[]>("/connections");
-  const databases = connections.data?.filter((one) => one.kind in DATABASES) ?? [];
+  const connections = useData<{ name: string; kind: string; database: string; owner: string; write_schemas: string[] | null }[]>("/connections");
+  const databases = connections.data?.filter((one) => one.kind in DATABASES && !one.write_schemas) ?? [];
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
   const editor = user.role !== "viewer";

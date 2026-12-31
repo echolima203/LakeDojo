@@ -30,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: df -h /
+      # As on a computer with a strict umask, where only the owner can read new files.
+      - run: chmod -R go= .
       - run: docker compose up -d --wait
       - run: df -h / && docker system df && docker images && docker stats --no-stream
       - run: curl --fail --silent http://localhost:8080/api/status | grep '"setup_needed":true'

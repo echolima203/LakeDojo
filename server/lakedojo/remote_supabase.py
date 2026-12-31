@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import psycopg
+
 from . import remote_postgresql
 
 if TYPE_CHECKING:
@@ -21,15 +23,20 @@ INTERNAL = {
 """The schemas of Supabase itself and of its extensions."""
 
 
-def connect(remote: "Remote", minutes: float) -> "Session":
+def sign_in(remote: "Remote", minutes: float, read_only: bool = True) -> psycopg.Connection:
     cloud = remote.host.lower().endswith(CLOUD)
     checked = {"sslmode": "verify-full", "sslrootcert": str(CERTIFICATE)} if cloud else {}
     try:
-        # The pooler leaves these options out without a word, so they are set below. In its transaction
+        # The pooler leaves these options out without a word, so they are set later. In its transaction
         # mode a prepared statement can be gone the next time.
-        con = remote_postgresql.sign_in(remote, minutes, options="", prepare_threshold=None, **checked)
+        settings = {"options": "", "prepare_threshold": None, **checked}
+        return remote_postgresql.sign_in(remote, minutes, read_only, **settings)
     except ConnectionError as error:
         raise ConnectionError(_explain(remote, str(error), cloud)) from None
+
+
+def connect(remote: "Remote", minutes: float) -> "Session":
+    con = sign_in(remote, minutes)
     session = Session(remote.name, con)
     try:
         with session._errors():

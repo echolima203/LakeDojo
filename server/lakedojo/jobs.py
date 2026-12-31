@@ -1,4 +1,5 @@
-"""Jobs: saved queries and notebooks that run one after another, on a schedule.
+"""Jobs: saved queries and notebooks that run one after another, on a schedule. A step can also send a
+table to another database.
 
 A job runs with the rights that its owner has at that moment. Only its owner sees it.
 
@@ -24,17 +25,21 @@ from fastapi import APIRouter, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from . import sending
 from .ai_query import ANY
 from .api import Db, User, mine, person_in
 from .catalog import Editor
 from .git_folders import fetch, for_job, remote_of, to_content
 from .git_remote import Snapshot
+from .lake import LakeError
 from .live import settled
 from .notebook_cells import Notebook
 from .notebooks import CellRun, NewCellRun
 from .notices import Notify
 from .python_cells import PythonUnavailable
+from .runner import Stopped, TooBusy
 from .schedule import Schedule, Zone, next_run
+from .sending import Send
 from .workspace import Title, find_item, run_and_record
 
 router = APIRouter(prefix="/api/jobs")
@@ -51,8 +56,8 @@ log = logging.getLogger("lakedojo")
 
 class NewJob(BaseModel):
     name: Title
-    steps: Annotated[list[int], Field(min_length=1, max_length=50)]
-    """The ids of queries and notebooks, in the order in which they run."""
+    steps: Annotated[list[int | Send], Field(min_length=1, max_length=50)]
+    """The ids of queries and notebooks, and what to send, in the order in which they run."""
     schedule: Schedule | None
     zone: Zone
     paused: bool = False
@@ -162,13 +167,15 @@ class Jobs:
         )
         db.execute(
             """INSERT INTO job_run_steps (run_id, position, kind, name, status)
-               SELECT %s, position, coalesce(i.kind, 'query'), coalesce(i.name, s.name), 'waiting'
+               SELECT %s, position,
+                   CASE WHEN s.send IS NOT NULL THEN 'send' ELSE coalesce(i.kind, 'query') END,
+                   coalesce(i.name, s.name), 'waiting'
                FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
                WHERE job_id = %s""",
             [run_id, job["id"]],
         )
         steps = db.execute(
-            """SELECT position, i.id AS item_id, s.name, s.version
+            """SELECT position, i.id AS item_id, s.name, s.version, s.send, s.connection_id
                FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
                WHERE job_id = %s ORDER BY position""",
             [job["id"]],
@@ -260,11 +267,15 @@ class Jobs:
         self._execute(
             "UPDATE job_run_steps SET status = 'running' WHERE run_id = %s AND position = %s", where
         )
-        started, cells, status, error = time.monotonic(), [], "failed", None
+        started, cells, status, error, sent = time.monotonic(), [], "failed", None, None
         try:
-            item = self._item(run, step)
-            work = self._notebook if item["kind"] == "notebook" else self._query
+            if step["send"]:
+                work, item = self._send, step
+            else:
+                item = self._item(run, step)
+                work = self._notebook if item["kind"] == "notebook" else self._query
             for cell in work(run, item):
+                sent = cell.pop("rows_sent", None)
                 cells.append(cell)
                 status = cell["status"]
                 self._save_cells(cells, where)
@@ -276,9 +287,9 @@ class Jobs:
         except StepFailed as problem:
             status, error = "failed", str(problem)
         self._execute(
-            """UPDATE job_run_steps SET status = %s, error = %s, seconds = %s
+            """UPDATE job_run_steps SET status = %s, error = %s, seconds = %s, rows_sent = %s
                WHERE run_id = %s AND position = %s""",
-            [status, error, time.monotonic() - started, *where],
+            [status, error, time.monotonic() - started, sent, *where],
         )
         return status, error
 
@@ -351,6 +362,29 @@ class Jobs:
             "outputs": outputs,
         }
 
+    def _send(self, run: _JobRun, step: dict):
+        run.query, started = uuid.uuid4(), time.monotonic()
+        status, sent, outputs = "failed", None, []
+        try:
+            done = sending.run(self.state, run.owner, run.query, step)
+            status, sent = "done", done["rows"]
+            outputs = [{"type": "text", "text": sending.describe(step["send"], done)}]
+        except Stopped:
+            status = "stopped"
+        except (LakeError, TooBusy, HTTPException) as problem:
+            message = problem.detail if isinstance(problem, HTTPException) else str(problem)
+            outputs = [{"type": "error", "text": message}]
+        finally:
+            run.query = None
+        yield {
+            "type": "send",
+            "source": f"{step['name']}, {MODES[step['send']['mode']].format(', '.join(step['send']['key']))}",
+            "status": status,
+            "seconds": time.monotonic() - started,
+            "outputs": outputs,
+            "rows_sent": sent,
+        }
+
     def _notebook(self, run: _JobRun, item: dict):
         cells = Notebook.model_validate_json(item["content"]).cells
         for_rust = any(cell.type == "rust" for cell in cells)
@@ -399,13 +433,17 @@ class Jobs:
         )
 
 
+MODES = {"replace": "replace all rows", "update": "update and add rows by {}"}
 LEFT = "The owner of this job is not in this workspace any more."
 JOBS = """
     SELECT j.id, j.name, j.schedule, j.zone, j.paused, j.notify, j.from_git,
         CASE WHEN NOT j.paused THEN j.next_run_at END AS next_run_at,
         (SELECT json_agg(json_build_object(
-                'item_id', i.id, 'name', coalesce(i.name, s.name), 'kind', i.kind) ORDER BY position)
+                'item_id', i.id, 'name', coalesce(i.name, s.name),
+                'kind', CASE WHEN s.send IS NOT NULL THEN 'send' ELSE i.kind END,
+                'send', s.send || jsonb_build_object('connection', c.name)) ORDER BY position)
             FROM job_steps s LEFT JOIN items i ON i.id = item_id AND i.deleted_at IS NULL
+                LEFT JOIN connections c ON c.id = connection_id
             WHERE job_id = j.id) AS steps,
         (SELECT row_to_json(r) FROM (SELECT id, status, error, created_at, seconds, scheduled FROM job_runs
             WHERE job_id = j.id ORDER BY created_at DESC LIMIT 1) r) AS last_run
@@ -423,17 +461,26 @@ def find_job(db: psycopg.Connection, user: dict, job_id: int, lock: str = "") ->
 
 
 def save_steps(
-    db: psycopg.Connection, user: dict, job_id: int, steps: list[int], from_git: bool = False
+    db: psycopg.Connection, user: dict, job_id: int, steps: list[int | Send], from_git: bool = False
 ) -> None:
     db.execute("DELETE FROM job_steps WHERE job_id = %s", [job_id])
     for position, item_id in enumerate(steps):
+        if isinstance(item_id, Send):
+            send, connection = item_id, sending.check(db, user, item_id)
+            saved = Jsonb(send.model_dump(exclude={"connection"}))
+            db.execute(
+                """INSERT INTO job_steps (job_id, position, name, version, send, connection_id)
+                   VALUES (%s, %s, %s, 0, %s, %s)""",
+                [job_id, position, send.name, saved, connection],
+            )
+            continue
         item = find_item(db, user, item_id, "read")
         if item["kind"] not in ("query", "notebook"):
             raise HTTPException(422, f"A job can run queries and notebooks, but not {item['name']}.")
         if from_git and not for_job(db, user, item_id):
             raise HTTPException(422, NOT_IN_GIT.format(item["name"]))
         db.execute(
-            "INSERT INTO job_steps VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO job_steps (job_id, position, item_id, name, version) VALUES (%s, %s, %s, %s, %s)",
             [job_id, position, item_id, item["name"], item["version"]],
         )
 
@@ -517,8 +564,9 @@ def start_job(job_id: int, user: Editor, db: Db, request: Request):
 def list_runs(job_id: int, user: User, db: Db):
     find_job(db, user, job_id)
     return db.execute(
-        """SELECT id, scheduled, status, error, created_at, seconds, git_commit FROM job_runs
-           WHERE job_id = %s ORDER BY created_at DESC LIMIT 100""",
+        """SELECT id, scheduled, status, error, created_at, seconds, git_commit,
+               (SELECT sum(rows_sent)::bigint FROM job_run_steps WHERE run_id = id) AS rows_sent
+           FROM job_runs WHERE job_id = %s ORDER BY created_at DESC LIMIT 100""",
         [job_id],
     ).fetchall()
 
@@ -539,7 +587,7 @@ def find_run(db: psycopg.Connection, user: dict, job_id: int, run_id: uuid.UUID)
 def show_run(job_id: int, run_id: uuid.UUID, user: User, db: Db):
     run = find_run(db, user, job_id, run_id)
     steps = db.execute(
-        """SELECT position, kind, name, status, error, seconds, cells FROM job_run_steps
+        """SELECT position, kind, name, status, error, seconds, rows_sent, cells FROM job_run_steps
            WHERE run_id = %s ORDER BY position""",
         [run_id],
     ).fetchall()

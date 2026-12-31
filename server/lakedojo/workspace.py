@@ -28,7 +28,7 @@ from .lake import quote as quote_name
 from .notebook_cells import Notebook
 from .notebook_file import to_file
 from .notebook_import import NotANotebook, read_notebook
-from .runner import DataError, Stopped, TooBusy
+from .runner import DataError, Stopped, Take, TooBusy
 from .statement import VIEW_KINDS, WITHOUT_ENGINE, Statement, understand
 from .views import attach, change, find_view, names_in, refuse_taken
 from .who_changed import noted
@@ -565,6 +565,23 @@ def _run(state, user, run_id, statement, keep, limits, remotes, values, asking=N
         return state.runner.run(
             run_id, user["id"], statement, keep, remotes=remotes, values=values, asking=asking, **limits
         )
+
+
+def read_table(state, user: dict, run_id: uuid.UUID, table: tuple[str, str], take: Take) -> dict:
+    """Gives all rows of a table or view that this person may read to `take`, for a job."""
+    statement = understand(f"SELECT * FROM {'.'.join(map(quote_name, table))}")
+    check_rights(state, user, statement)
+    if statement.asks:
+        raise LakeError("This view asks an AI model for each row. Make a table of it first.")
+    return state.runner.run(
+        run_id,
+        user["id"],
+        statement,
+        for_job=True,
+        remotes=remotes_for(state, user, statement),
+        minutes=state.runner.job_minutes,
+        take=take,
+    )
 
 
 def check_rights(state, user: dict, statement: Statement) -> None:

@@ -106,7 +106,8 @@ def _job_run(state, db, user, job_id, run_id) -> Page:
     ).fetchall()
     lines = [_run_line(run)]
     for number, step in enumerate(steps, 1):
-        lines.append(f"Step {number}: the {step['kind']} {step['name']}, {step['status']}")
+        what = "sending" if step["kind"] == "send" else f"the {step['kind']}"
+        lines.append(f"Step {number}: {what} {step['name']}, {step['status']}")
         for cell in step["cells"]:
             if cell["status"] == "failed":
                 lines += [f'<failed type="{cell["type"]}">', cell["source"], "</failed>"]
@@ -137,7 +138,14 @@ def _run_line(run: dict) -> str:
 
 def _connection(state, db, user, name) -> Page:
     found = find_connection(db, user, name)
-    if found["kind"] == "odoo":
+    if found["write_schemas"]:
+        how = (
+            f"It is only for sending tables to a {DATABASES[found['kind']]} database, into the schemas "
+            f"{', '.join(found['write_schemas'])}. No SQL can read or write with it. The person makes a job "
+            "on the Jobs page with the step to send a table: it replaces all rows, or updates and adds rows "
+            "by a key. The table must already be there, with the same columns."
+        )
+    elif found["kind"] == "odoo":
         how = (
             f"It reads Odoo through its own interface. In any SQL, its models are the tables "
             f"{found['name']}.public.sale_order and so on, with the names of Odoo's own database, without a "

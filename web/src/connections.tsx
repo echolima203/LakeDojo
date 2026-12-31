@@ -30,6 +30,8 @@ type Connection = {
   database: string;
   owner: string;
   access: "read" | "manage";
+  /** Where it may write. Null for a connection that reads. */
+  write_schemas: string[] | null;
   /** Only admins get these. */
   host?: string;
   port?: number;
@@ -220,6 +222,9 @@ const HOSTS: Partial<Record<Kind, string>> = {
   sharepoint: "graph.microsoft.com",
 };
 
+/** The kinds that a job can send tables to. */
+const CAN_WRITE: Kind[] = ["postgresql", "supabase"];
+
 const about = (connection: Connection) =>
   connection.kind === "rest" ? KINDS.rest + aboutApi(connection) : KINDS[connection.kind] +
   (connection.database && `, ${connection.kind in STORAGE ? "" : `${topLevel(connection.kind)} `}${connection.database}`);
@@ -249,7 +254,7 @@ export function ConnectionsPage({ user }: { user: User }) {
           <h1>Connections</h1>
           <p>
             {admin
-              ? "Read the tables of another database or files in the cloud, or copy them here on a schedule. LakeDojo never writes there."
+              ? "Read the tables of another database or files in the cloud, or copy them here on a schedule. Writing there takes a separate connection, for sending finished tables."
               : "No connection is shared with you yet. Admins make connections and choose who can use them."}
           </p>
           {newButton}
@@ -266,7 +271,9 @@ export function ConnectionsPage({ user }: { user: User }) {
               <Link key={connection.name} to={`/connections/${connection.name}`} className="card tile">
                 <Cable size={22} />
                 <div>
-                  <h2>{connection.name}</h2>
+                  <h2>
+                    {connection.name} {connection.write_schemas && <span className="tag">sends tables</span>}
+                  </h2>
                   <p>{about(connection)}</p>
                   <small className="muted">Made by {connection.owner}</small>
                 </div>
@@ -289,15 +296,20 @@ export function ConnectionsPage({ user }: { user: User }) {
 
 function ConnectionDialog({ connection, onDone }: { connection?: Connection; onDone: (saved?: Connection) => void }) {
   const [kind, setKind] = useState<Kind>(connection?.kind ?? "postgresql");
+  const [writes, setWrites] = useState(!!connection?.write_schemas);
   const storage = kind in STORAGE;
   const webApi = kind === "rest";
+  const canWrite = CAN_WRITE.includes(kind);
+  const sending = writes && canWrite;
   const labels = WAREHOUSES[kind] ?? STORAGE[kind] ?? OWN[kind] ?? DATABASE;
   return (
     <Dialog title={connection ? `Change ${connection.name}` : "New connection"} onClose={() => onDone()}>
       <Form
         submit="Test and save"
         onCancel={() => onDone()}
-        action={async ({ name, port, password, address, string, ...values }) => {
+        action={async ({ name, port, password, address, string, schemas, ...values }) => {
+          const write_schemas = sending ? [...new Set(schemas.split(",").map((one) => one.trim()).filter(Boolean))] : null;
+          if (write_schemas?.length === 0) throw new Error("Enter at least one schema.");
           const fixed = labels.string
             ? readConnectionString(string)
             : labels.address
@@ -309,7 +321,7 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
                 : { host: HOSTS[kind], encryption: "verified" };
           const body = webApi
             ? apiSettings({ ...values, address, password })
-            : { port: Number(port ?? 443), ...values, ...fixed, password: connection && !password ? null : password };
+            : { port: Number(port ?? 443), ...values, ...fixed, password: connection && !password ? null : password, write_schemas };
           onDone(
             await (connection
               ? api<Connection>(`/connections/${connection.name}`, "PUT", body)
@@ -318,7 +330,9 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
         }}
       >
         <p className="muted">
-          {webApi
+          {sending
+            ? `Give LakeDojo an account of ${KINDS[kind]} that can only write in the tables you want to fill.`
+            : webApi
             ? "A service that answers in JSON or CSV. Give LakeDojo a key that can only read, and only what you want to share."
             : `Give LakeDojo ${storage ? "a key for" : "an account of"} ${KINDS[kind]} that can only read, and only what you want to share.`}
         </p>
@@ -336,6 +350,28 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
           </label>
         )}
         {!connection && <Field label="Name" name="name" hint={NAME_HINT} autoComplete="off" required {...NAME_RULES} />}
+        {!connection && canWrite && (
+          <label className="field">
+            <b>Use it to</b>
+            <select value={writes ? "write" : "read"} onChange={(e) => setWrites(e.target.value === "write")}>
+              <option value="read">Read tables. It never writes there</option>
+              <option value="write">Send tables with a job. It can write there</option>
+            </select>
+            <small className="muted">This can't be changed later. To do both, make two connections.</small>
+          </label>
+        )}
+        {sending && (
+          <Field
+            label="Schemas that it may write in"
+            name="schemas"
+            defaultValue={connection?.write_schemas?.join(", ") ?? "public"}
+            hint="With a comma between them. LakeDojo refuses to write anywhere else."
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2000}
+            required
+          />
+        )}
         {webApi && <ApiFields settings={connection} />}
         {labels.address && (
           <Field
@@ -364,7 +400,13 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
             required
           />
         )}
-        {kind === "supabase" && (
+        {kind === "supabase" && sending && (
+          <p className="notice">
+            The user <code>postgres</code> works, but it can change everything in your project. Better is a user that can
+            only write in your final tables. LakeDojo's guide to connections shows how.
+          </p>
+        )}
+        {kind === "supabase" && !sending && (
           <p className="notice">
             The user <code>postgres</code> can also read the accounts and secrets of your project, and so can everyone
             who may use this connection. For more people than yourself, make a user that only reads your own tables.
@@ -452,41 +494,34 @@ function ConnectionDialog({ connection, onDone }: { connection?: Connection; onD
 export function ConnectionPage({ user }: { user: User }) {
   const { name = "" } = useParams();
   const { data: connection, error, reload } = useData<Connection>(`/connections/${name}`);
-  const tables = useData<RemoteTable[]>(`/connections/${name}/tables`);
-  const [open, setOpen] = useState<"edit" | "access" | "delete" | "copy" | RemoteTable>();
-  const [filter, setFilter] = useState("");
-  const [request, setRequest] = useState<RemoteTable>();
-  const [chosen, setChosen] = useState<string[]>([]);
-  const navigate = useNavigate();
-
-  const path = (
-    <p className="path">
-      <Link to="/connections">Connections</Link>
-    </p>
-  );
-  if (!connection)
-    return (
-      <>
-        {path}
-        <ErrorText>{error}</ErrorText>
-      </>
-    );
-  const storage = connection.kind in STORAGE;
-  const webApi = connection.kind === "rest";
-  const canCopy = user.role !== "viewer";
-  const wanted = filter.trim().toLowerCase();
-  const shown = tables.data?.filter((table) => fullName(table).toLowerCase().includes(wanted));
-
-  function choose(some: RemoteTable[], on: boolean) {
-    const keys = some.map(keyOf);
-    setChosen((now) => [...now.filter((key) => !keys.includes(key)), ...(on ? keys : [])]);
-  }
-
+  if (connection?.write_schemas) return <SendingPage key={name} connection={connection} reload={reload} />;
+  if (connection) return <ReadingPage key={name} user={user} connection={connection} reload={reload} />;
   return (
     <>
-      {path}
+      <Path />
+      <ErrorText>{error}</ErrorText>
+    </>
+  );
+}
+
+const Path = () => (
+  <p className="path">
+    <Link to="/connections">Connections</Link>
+  </p>
+);
+
+type PageProps = { connection: Connection; reload: () => void };
+
+/** The name with the buttons for who manages it, and what they open. */
+function Heading({ connection, reload, note }: PageProps & { note: string }) {
+  const [open, setOpen] = useState<"edit" | "access" | "delete">();
+  const navigate = useNavigate();
+  const { name } = connection;
+  return (
+    <>
+      <Path />
       <div className="title-row">
-        <h1>{connection.name}</h1>
+        <h1>{name}</h1>
         {connection.access === "manage" && (
           <div className="buttons">
             <button onClick={() => setOpen("edit")}>
@@ -501,6 +536,107 @@ export function ConnectionPage({ user }: { user: User }) {
           </div>
         )}
       </div>
+      {open === "edit" && (
+        <ConnectionDialog
+          connection={connection}
+          onDone={(saved) => {
+            setOpen(undefined);
+            if (saved) reload();
+          }}
+        />
+      )}
+      {open === "access" && (
+        <AccessDialog
+          name={name}
+          path={`/connections/${name}/access`}
+          readOnly
+          note={() => note}
+          onDone={() => setOpen(undefined)}
+        />
+      )}
+      {open === "delete" && (
+        <DeleteDialog
+          what={`the connection ${name}`}
+          path={`/connections/${name}`}
+          onDone={(deleted) => (deleted ? navigate("/connections") : setOpen(undefined))}
+        />
+      )}
+    </>
+  );
+}
+
+/** A connection that is only for sending tables with a job. */
+function SendingPage({ connection, reload }: PageProps) {
+  const targets = useData<{ schema: string; name: string }[]>(`/connections/${connection.name}/targets`);
+  return (
+    <>
+      <Heading
+        connection={connection}
+        reload={() => {
+          reload();
+          targets.reload();
+        }}
+        note="Admins always have access. Other people can fill and empty all of these tables with their jobs."
+      />
+      <p className="about">
+        {about(connection)}
+        {connection.host && ` on ${connection.host}:${connection.port}, as ${connection.username}`}
+      </p>
+      <p>
+        This connection only sends tables, into {connection.write_schemas!.length === 1 ? "the schema" : "the schemas"}{" "}
+        <b>{connection.write_schemas!.join(", ")}</b>. In a <Link to="/jobs">job</Link>, add the step "Send a table to
+        Postgres". To read from this database, use another connection.
+      </p>
+      <h2 className="section">Tables that it can fill</h2>
+      <ErrorText>{targets.error}</ErrorText>
+      {!targets.data && !targets.error && <p className="muted">Asking the database…</p>}
+      {targets.data?.length === 0 && (
+        <p className="muted">There are none yet. Make a table there, and give this account permission to write in it.</p>
+      )}
+      {targets.data && targets.data.length > 0 && (
+        <ul className="card list">
+          {targets.data.map((table) => (
+            <li key={`${table.schema}.${table.name}`}>
+              <Table2 size={18} />
+              <span className="grow">
+                {table.schema}.{table.name}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function ReadingPage({ user, connection, reload }: PageProps & { user: User }) {
+  const { name } = connection;
+  const tables = useData<RemoteTable[]>(`/connections/${name}/tables`);
+  const [open, setOpen] = useState<"copy" | RemoteTable>();
+  const [filter, setFilter] = useState("");
+  const [request, setRequest] = useState<RemoteTable>();
+  const [chosen, setChosen] = useState<string[]>([]);
+  const storage = connection.kind in STORAGE;
+  const webApi = connection.kind === "rest";
+  const canCopy = user.role !== "viewer";
+  const wanted = filter.trim().toLowerCase();
+  const shown = tables.data?.filter((table) => fullName(table).toLowerCase().includes(wanted));
+
+  function choose(some: RemoteTable[], on: boolean) {
+    const keys = some.map(keyOf);
+    setChosen((now) => [...now.filter((key) => !keys.includes(key)), ...(on ? keys : [])]);
+  }
+
+  return (
+    <>
+      <Heading
+        connection={connection}
+        reload={() => {
+          reload();
+          tables.reload();
+        }}
+        note="Admins always have access. Other people can read everything that this account can read."
+      />
       <p className="about">
         {about(connection)}
         {connection.host && !webApi &&
@@ -640,33 +776,6 @@ export function ConnectionPage({ user }: { user: User }) {
           connection={name}
           tables={tables.data!.filter((table) => chosen.includes(keyOf(table)))}
           onClose={() => setOpen(undefined)}
-        />
-      )}
-      {open === "edit" && (
-        <ConnectionDialog
-          connection={connection}
-          onDone={(saved) => {
-            setOpen(undefined);
-            if (!saved) return;
-            reload();
-            tables.reload();
-          }}
-        />
-      )}
-      {open === "access" && (
-        <AccessDialog
-          name={name}
-          path={`/connections/${name}/access`}
-          readOnly
-          note={() => "Admins always have access. Other people can read everything that this account can read."}
-          onDone={() => setOpen(undefined)}
-        />
-      )}
-      {open === "delete" && (
-        <DeleteDialog
-          what={`the connection ${name}`}
-          path={`/connections/${name}`}
-          onDone={(deleted) => (deleted ? navigate("/connections") : setOpen(undefined))}
         />
       )}
     </>

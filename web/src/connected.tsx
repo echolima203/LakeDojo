@@ -36,7 +36,7 @@ export const COSTS: Record<string, string> = {
 /** What the top level is called there. */
 export const topLevel = (kind: string) => ({ oracle: "service", databricks: "catalog", bigquery: "project" })[kind] ?? "database";
 
-type Connected = { name: string; kind: string; database: string; owner: string };
+type Connected = { name: string; kind: string; database: string; owner: string; write_schemas: string[] | null };
 
 /** Words that can't stand alone as a name in SQL. */
 const RESERVED =
@@ -377,7 +377,7 @@ export function useConnected() {
       current && setTree((all) => all.map((one) => (one.connection === name ? { ...one, ...more } : one)));
     api<Connected[]>("/connections").then(
       (all) => {
-        const names = all.filter((one) => one.kind in DATABASES).map((one) => one.name);
+        const names = all.filter((one) => one.kind in DATABASES && !one.write_schemas).map((one) => one.name);
         if (current) setTree(names.map((connection) => ({ connection })));
         for (const name of names)
           api<RemoteTable[]>(`/connections/${name}/tables?known=true`).then(

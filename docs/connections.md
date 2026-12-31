@@ -58,7 +58,7 @@ Sheets, SharePoint, OneDrive for Business and web APIs work today. Admins make c
   SELECT * FROM remote_files('drive', 'Budget 2026.gsheet')
   ```
 
-LakeDojo never writes there. In PostgreSQL, Supabase, MySQL, Oracle and SAP HANA its sessions are read-only. SQL
+LakeDojo never writes with such a connection. In PostgreSQL, Supabase, MySQL, Oracle and SAP HANA its sessions are read-only. SQL
 Server has no such sessions, so there the server first checks that a query is a single `SELECT`, and LakeDojo
 never commits. In Databricks and Snowflake each query runs as a part of a `SELECT`, where nothing
 else fits. BigQuery first tells LakeDojo what a query would do, and only a `SELECT` goes on. In Odoo, LakeDojo only calls
@@ -158,6 +158,54 @@ everyone who may use the connection can read all that the account can read.
   registration with a client secret, and gives it the application permission `Sites.Selected`
   with read access to the site, or `Sites.Read.All` for all sites. Personal OneDrive accounts
   don't work yet.
+
+## Send tables to PostgreSQL or Supabase
+
+A job can copy a finished table to a table in PostgreSQL or Supabase, where your own app reads it.
+
+**The connection.** Under "New connection", choose "Send tables with a job", and list the schemas that it
+may write in. It is separate from the connections that read: no SQL can use it, its tables are not in the
+Catalog, and one kind can't be turned into the other. Whoever may use it can fill and empty the tables that its
+account can write in, so give that account only those tables. In Supabase, run this in the SQL editor, with
+a password and tables of your own:
+
+```sql
+CREATE ROLE lakedojo_sender LOGIN PASSWORD 'choose-a-long-one' BYPASSRLS;
+GRANT USAGE ON SCHEMA public TO lakedojo_sender;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.orders, public.customers TO lakedojo_sender;
+```
+
+Then paste the connection string of the **Session pooler**, with `lakedojo_sender.` in the place of
+`postgres.` at the start. `BYPASSRLS` lets this one account replace every row. For everyone else, row level
+security works as before. When a table numbers its rows itself and you don't send that column, also
+`GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO lakedojo_sender`.
+
+**The step.** In a job, press "Send a table to Postgres". Choose the LakeDojo table or view, the connection,
+the table there, and what happens to its rows:
+
+- **Replace all rows.** The old rows go and the new ones come. An empty LakeDojo table empties the other one too.
+- **Update existing rows and add new ones**, by a key that you choose. Rows that are only there stay, and rows
+  that are the same are not touched.
+
+**What you can count on**
+
+- It is all or nothing. The rows first go to a temporary table there and are checked. Then the target changes
+  in one transaction. Until that is done, readers see the old rows, and when anything fails they keep them.
+- Readers never wait. Programs that write in the table wait while the rows change, which takes seconds
+  for a million rows. When another program keeps the table busy for more than a minute, the run stops.
+- The table must be there already. LakeDojo only changes its rows, so its policies, permissions, indexes and
+  triggers stay. Triggers run as for any other change.
+- Columns go by their name, and their types must match. Nothing is rounded or cut: a value that doesn't fit
+  stops the run. A `DOUBLE` doesn't go into a `numeric`, because it is not exact; use
+  `CAST(total AS DECIMAL(12, 2))` in LakeDojo. A time without a zone doesn't go into a `timestamptz`; use
+  `made AT TIME ZONE 'UTC'`.
+- A column that only the other table has must get a value from PostgreSQL itself, such as a default. When you
+  update by a key it can also be one that may be empty, and it keeps what is in it. When you replace
+  all rows, such a column starts again from its default.
+- When other tables point to the target with `ON DELETE CASCADE` or `SET NULL`, "Replace all rows" is refused,
+  because it would change those tables too.
+
+Each run shows how many rows were sent, how long it took and any error.
 
 Passwords are encrypted before they go in LakeDojo's database, and are never shown again.
 The key is in the Docker volume `secrets`, and never in a backup as it is.

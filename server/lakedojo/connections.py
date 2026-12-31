@@ -1,5 +1,8 @@
 """Connections to other databases, and who may use them.
 
+A connection reads, or it writes. One that writes is only for sending tables with a job (see sending.py),
+into the schemas that an admin listed. Nobody can read with it, and no SQL of a person ever runs on it.
+
 Only admins make and change them. Everyone who may use a connection can read all that its account
 in the other database can read, so that account should be read-only and see no more than needed.
 """
@@ -8,7 +11,7 @@ import logging
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Annotated, Literal
 
 import psycopg
@@ -21,7 +24,9 @@ from .api import Admin, Db, SignedIn, User, who
 from .catalog import Identifier
 from .lake import LakeError, friendly_type
 from .outside import OWN_DATABASES
+from .postgres_writer import SIGN_IN, Writer, open_writer
 from .remote import DATABASES, Remote
+from .remote_supabase import INTERNAL
 from .runner import as_text
 from .statement import Statement
 from .workspaces import open_here
@@ -55,20 +60,29 @@ class Settings(BaseModel):
     encryption: Literal["verified", "required", "none"] = "required"
 
 
+Schemas = Annotated[list[Text], Field(min_length=1, max_length=100)]
+
+
 class NewConnection(Settings):
     name: Identifier
     kind: Kind = "postgresql"
     password: Secret
+    write_schemas: Schemas | None = None
+    """Makes it a connection that writes, only in these schemas. None: it only reads."""
 
 
 class ConnectionChange(Settings):
     password: Secret | None = None
     """None keeps the one that is saved."""
+    write_schemas: Schemas | None = None
+    """None keeps them too. A connection that reads can't become one that writes."""
 
+
+ONLY_WRITES = "{} is only for sending tables with a job. To read there, use a connection that reads."
 
 CONNECTIONS = """
     SELECT c.id, c.name, c.kind, c.host, c.port, c.database, c.username, c.encryption, c.everyone,
-        o.name AS owner, CASE WHEN %(role)s = 'admin' THEN 'manage' ELSE 'read' END AS access
+        c.write_schemas, o.name AS owner, CASE WHEN %(role)s = 'admin' THEN 'manage' ELSE 'read' END AS access
     FROM connections c
     JOIN users o ON o.id = c.owner_id
     LEFT JOIN connection_access a ON a.connection_id = c.id AND a.user_id = %(user)s
@@ -96,8 +110,28 @@ def open_remote(state, user: dict, name: str) -> Remote:
     """The settings to connect with, if this person may use them."""
     with state.pool.connection() as db:
         found = find_connection(db, user, name)
+        if found["write_schemas"]:
+            raise HTTPException(422, ONLY_WRITES.format(name))
         locked = db.execute("SELECT password FROM connections WHERE id = %s", [found["id"]]).fetchone()
     return _remote(found, state.vault.unlock(locked["password"]), user["role"] == "admin")
+
+
+def find_writable(db: psycopg.Connection, user: dict, name: str) -> dict:
+    found = find_connection(db, user, name)
+    if not found["write_schemas"]:
+        raise HTTPException(
+            422, f"{name} only reads. To send tables, an admin makes a separate connection that may write."
+        )
+    return found
+
+
+def open_writable(state, user: dict, name: str, minutes: float = 1) -> Writer:
+    """For sending tables, if this person may use this connection."""
+    with state.pool.connection() as db:
+        found = find_writable(db, user, name)
+        locked = db.execute("SELECT password FROM connections WHERE id = %s", [found["id"]]).fetchone()
+    remote = _remote(found, state.vault.unlock(locked["password"]), user["role"] == "admin")
+    return open_writer(remote, found["write_schemas"], minutes)
 
 
 def _remote(settings: dict, password: str, for_admin: bool = True) -> Remote:
@@ -112,14 +146,28 @@ def remotes_for(state, user: dict, statement: Statement) -> dict[str, Remote]:
     }
 
 
-def check(remote: Remote) -> None:
+def check(remote: Remote, write_schemas: list[str] | None = None) -> None:
     if not remote.database and remote.kind not in ("hana", "odoo", "rest"):
         raise HTTPException(422, "Enter the name of the database, or of what holds the tables or files.")
+    if write_schemas:
+        _check_schemas(remote.kind, write_schemas)
     try:
+        if write_schemas:
+            with open_writer(remote, write_schemas) as writer:
+                return writer.check()
         with remote.open() as session:
             session.tables()
     except LakeError as error:
         raise HTTPException(422, str(error)) from error
+
+
+def _check_schemas(kind: str, schemas: list[str]) -> None:
+    if kind not in SIGN_IN:
+        raise HTTPException(422, "LakeDojo can only write to PostgreSQL and Supabase.")
+    for schema in schemas:
+        own = schema.startswith("pg_") or schema == "information_schema"
+        if own or (kind == "supabase" and schema in INTERNAL):
+            raise HTTPException(422, f"The schema {schema} belongs to the database itself.")
 
 
 @router.get("")
@@ -137,13 +185,14 @@ def create_connection(new: NewConnection, user: Admin, db: Db, request: Request)
         raise HTTPException(422, "LakeDojo uses this name itself. Choose another one.")
     if db.execute("SELECT id FROM connections WHERE name = %s", [new.name]).fetchone():
         raise HTTPException(409, "This name is already taken. Choose another one.")
-    check(_remote(values, password))
+    check(_remote(values, password), new.write_schemas)
     try:
         made = db.execute(
             """INSERT INTO connections
-                   (name, kind, host, port, database, username, encryption, password, owner_id)
+                   (name, kind, host, port, database, username, encryption, password, write_schemas,
+                    owner_id)
                VALUES (%(name)s, %(kind)s, %(host)s, %(port)s, %(database)s, %(username)s, %(encryption)s,
-                   %(locked)s, %(owner)s) RETURNING id""",
+                   %(locked)s, %(write_schemas)s, %(owner)s) RETURNING id""",
             values | {"locked": request.app.state.vault.lock(password), "owner": user["id"]},
         ).fetchone()
     except psycopg.errors.UniqueViolation:
@@ -162,6 +211,9 @@ def change_connection(name: str, change: ConnectionChange, user: Admin, db: Db, 
     old = find_connection(db, user, name, "FOR UPDATE OF c")
     values, vault = change.model_dump(), request.app.state.vault
     password = values.pop("password")
+    if values["write_schemas"] and not old["write_schemas"]:
+        raise HTTPException(422, "This connection only reads. Make a separate one that may write.")
+    values["write_schemas"] = values["write_schemas"] or old["write_schemas"]
     if password is None:
         if any(old[key] != values[key] for key in FOR_ADMINS):
             # Otherwise the saved password could be sent to a server of someone's own.
@@ -171,10 +223,11 @@ def change_connection(name: str, change: ConnectionChange, user: Admin, db: Db, 
             password = vault.unlock(locked["password"])
         except LakeError as error:
             raise HTTPException(422, str(error)) from error
-    check(_remote(values | {"name": name, "kind": old["kind"]}, password))
+    check(_remote(values | {"name": name, "kind": old["kind"]}, password), values["write_schemas"])
     db.execute(
         """UPDATE connections SET host = %(host)s, port = %(port)s, database = %(database)s,
-               username = %(username)s, encryption = %(encryption)s, password = %(locked)s
+               username = %(username)s, encryption = %(encryption)s, password = %(locked)s,
+               write_schemas = %(write_schemas)s
            WHERE id = %(id)s""",
         values | {"locked": vault.lock(password), "id": old["id"]},
     )
@@ -265,7 +318,7 @@ def known_tables(state, user: dict, db: psycopg.Connection, words: str = "") -> 
     """
     found = []
     for row in db.execute(CONNECTIONS + " ORDER BY c.name", who(user)):
-        if row["kind"] not in DATABASES:
+        if row["kind"] not in DATABASES or row["write_schemas"]:
             continue
         locked = db.execute("SELECT password FROM connections WHERE id = %s", [row["id"]]).fetchone()
         try:
@@ -301,6 +354,28 @@ def list_tables(remote: Reading, request: Request, known: bool = False, words: s
         return shorten(with_words(found or lists.read(remote), words))
     except LakeError as error:
         raise HTTPException(422, str(error)) from error
+
+
+def _writing(name: str, user: SignedIn, request: Request) -> Iterator[Writer]:
+    try:
+        with open_writable(request.app.state, user, name) as writer:
+            yield writer
+    except LakeError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+Writing = Annotated[Writer, Depends(_writing)]
+
+
+@router.get("/{name}/targets")
+def list_targets(writer: Writing):
+    """The tables that a job can fill."""
+    return writer.tables()
+
+
+@router.get("/{name}/target-columns")
+def target_columns(schema: str, table: str, writer: Writing):
+    return writer.columns({"schema": schema, "name": table})
 
 
 def with_words(tables: Iterable[dict], words: str, connection: str = "") -> list[dict]:

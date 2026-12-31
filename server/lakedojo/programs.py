@@ -138,6 +138,7 @@ def start(job_id: int, user: Program, db: Db, request: Request):
 def job_run(job_id: int, run_id: uuid.UUID, user: Program, db: Db):
     run = show_run(job_id, run_id, user, db)
     steps = [
-        {key: step[key] for key in ("name", "kind", "status", "error", "seconds")} for step in run["steps"]
+        {key: step[key] for key in ("name", "kind", "status", "error", "seconds", "rows_sent")}
+        for step in run["steps"]
     ]
     return {key: run[key] for key in ("id", "status", "error", "created_at", "seconds")} | {"steps": steps}

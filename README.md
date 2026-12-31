@@ -25,7 +25,7 @@ copy of data that matters, and don't put it on the open internet without reading
   maps. Notebooks from Jupyter and Databricks can be imported, and most SQL from Databricks runs as it is.
 - **Undo**: a trash for deleted tables, queries and notebooks, and the earlier versions of each of them.
 - **Dashboards, alerts and jobs**: charts with filters, also by email, a message when a number crosses a limit,
-  and queries and notebooks on a schedule.
+  and queries and notebooks on a schedule. A job can also send a finished table to PostgreSQL or Supabase.
 - **Apps**: small programs with Streamlit or your own web page, for people who don't write SQL.
 - **Shifu**: writes and fixes queries and notebooks and answers questions about your tables. It works with the Claude
   API or another model, also one on your own computer. Without a key, everything else works.

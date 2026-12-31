@@ -1,4 +1,7 @@
-"""Reads from PostgreSQL. It never writes there: every session is read-only."""
+"""Reads from PostgreSQL. It never writes there: every session is read-only.
+
+Only postgres_writer.py signs in to write.
+"""
 
 import threading
 from collections.abc import Iterator
@@ -63,7 +66,7 @@ def connect(remote: "Remote", minutes: float) -> "Session":
     return Session(remote.name, sign_in(remote, minutes))
 
 
-def sign_in(remote: "Remote", minutes: float, **more) -> psycopg.Connection:
+def sign_in(remote: "Remote", minutes: float, read_only: bool = True, **more) -> psycopg.Connection:
     """`more` are settings of the driver that take the place of the usual ones."""
     settings = {
         "sslmode": SSL_MODES[remote.encryption],
@@ -84,7 +87,7 @@ def sign_in(remote: "Remote", minutes: float, **more) -> psycopg.Connection:
         )
     except (psycopg.Error, UnicodeError) as error:
         raise ConnectionError(str(error).strip()) from None
-    con.read_only = True
+    con.read_only = read_only
     return con
 
 

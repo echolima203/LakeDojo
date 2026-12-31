@@ -63,6 +63,10 @@ class _Run:
                 self.cursor.interrupt()
 
 
+Take = Callable[[duckdb.DuckDBPyRelation, _Run, Callable[[], None]], dict]
+"""Gets the rows, the run, whose `remote` is stopped along with it, and what raises when it was stopped."""
+
+
 class Runner:
     def __init__(self, lake: Lake) -> None:
         self.lake = lake
@@ -142,8 +146,10 @@ class Runner:
         values: dict[str, str | None] | None = None,
         minutes: float | None = None,
         asking: ai_query.Asking | None = None,
+        take: Take | None = None,
     ) -> dict:
         """With `keep`, "data" in the result holds that many rows of a SELECT, for Python.
+        `take` gets all rows of a SELECT, and what it returns is the result.
         `minutes` is only for what needs another limit than the usual one."""
         run = _Run(user_id, minutes or self.minutes, for_job)
         if asking:
@@ -162,7 +168,7 @@ class Runner:
         clock.start()
         try:
             with self.lake.cursor(for_user_sql=True) as run.cursor:
-                return self._execute(run, statement, keep, remotes or {}, values or {}, asking)
+                return self._execute(run, statement, keep, remotes or {}, values or {}, asking, take)
         except duckdb.InterruptException:
             raise self._why_stopped(run) from None
         except RemoteError as error:
@@ -221,6 +227,7 @@ class Runner:
         remotes: dict[str, Remote],
         values: dict[str, str | None],
         asking: ai_query.Asking | None,
+        take: Take | None = None,
     ) -> dict:
         con = run.cursor
         if missing := sorted(statement.params - values.keys()):
@@ -243,6 +250,13 @@ class Runner:
         if asking:
             con.execute(ai_query.macro(asking))
             asking.count(lambda: _go_through(con, statement, keep or MAX_ROWS + 1, values))
+        if take:
+
+            def go_on() -> None:
+                if run.stopped_by:
+                    raise self._why_stopped(run)
+
+            return take(con.sql(statement.sql), run, go_on)
         if statement.kind == "select":
             return self._select(con, statement, keep, values)
         if statement.kind == "explain":

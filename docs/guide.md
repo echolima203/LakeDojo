@@ -321,6 +321,9 @@ month, or when you start it. To run a Python script or a Rust program, put it in
 notebook. When a step fails, the job stops there. Each run shows its status, how
 long it took, and what every step showed. The last 20 runs keep their results.
 
+A step can also send a finished table to PostgreSQL or Supabase, for an app that reads it there. See
+[Send tables](connections.md#send-tables-to-postgresql-or-supabase).
+
 A job runs with your access to the tables, and only you see it. If someone else
 changed a notebook or query that your job uses, the job stops until you looked at
 the change and saved the job again. To fill the same table each time, use `CREATE
@@ -328,7 +331,7 @@ OR REPLACE TABLE ... AS SELECT`. Readers see all of the old rows or all of the n
 ones, unless its columns changed.
 
 A job can also run the newest version from Git: whatever is in the branch of your Git folder when it
-starts. What you did not commit does not run, and your files stay as they are. Each run shows its commit.
+starts. What you did not commit does not run, and your files stay as they are. A step that sends a table is not in Git and runs as you saved it. Each run shows its commit.
 Everyone who can push to that branch can then change what runs with your access.
 
 Jobs only run while LakeDojo runs. After a break, a job that was missed runs once.

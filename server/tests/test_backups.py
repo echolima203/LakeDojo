@@ -247,6 +247,16 @@ def test_from_an_older_version(admin, monkeypatch):
         del about["database"]["items"][-2:]
         rows = parts["database/items"].decode().splitlines()
         parts["database/items"] = "".join(row.rsplit("\t", 2)[0] + "\n" for row in rows).encode()
+        for table, new in (
+            ("connections", ["write_schemas"]),
+            ("job_steps", ["send", "connection_id"]),
+            ("job_run_steps", ["rows_sent"]),
+        ):
+            assert about["database"][table][-len(new) :] == new
+            del about["database"][table][-len(new) :]
+            rows = parts[f"database/{table}"].decode().splitlines()
+            rows = "".join(row.rsplit("\t", len(new))[0] + "\n" for row in rows)
+            parts[f"database/{table}"] = rows.encode()
         about["database"]["jobs"].remove("from_git")
         about["database"]["job_runs"].remove("git_commit")
         columns = about["database"]["shifu_settings"]
