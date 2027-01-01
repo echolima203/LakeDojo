@@ -3,7 +3,8 @@
 This runs in a container without any network, as notebooks do. Each app is its own system
 user with its own folder, so one app can't read what another one keeps. An app listens on a
 Unix socket. The web server passes on what people's browsers ask, and answers the app's SQL
-through another socket.
+through another socket. It also passes on the calls to web addresses that an admin allows, see
+web_door.py.
 
     /apps/<app>/code      the files of the deployed version. The app can read but not change them.
     /apps/<app>/packages  what its requirements.txt asks for
@@ -43,6 +44,7 @@ from server import (
     unpack,
     used_by,
 )
+from web_door import WebDoor
 
 PLACE = Path(os.environ.get("LAKEDOJO_APPS", "/run/lakedojo-apps"))
 HOME = Path(os.environ.get("LAKEDOJO_APPS_HOME", "/apps"))
@@ -61,6 +63,7 @@ HERE = Path(__file__).parent
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 
 log = logging.getLogger("lakedojo.apps")
+web_door = WebDoor(PLACE / "web" / "web.sock")
 
 
 class App:
@@ -76,6 +79,7 @@ class App:
         self.lines: collections.deque[str] = collections.deque()
         self.process: asyncio.subprocess.Process | None = None
         self.started = time.time()
+        self.web_key = ""
 
     def prepare(self) -> None:
         self.home.mkdir(mode=0o711, exist_ok=True)
@@ -113,6 +117,7 @@ class App:
         # The app may only make its socket here. It can't be a group of the web server.
         self._folder(self.door, 0o730 if SEPARATE_USERS else 0o700, SERVER_UID, self.uid)
         door = self.door / "app.sock"
+        self.web_key, web = web_door.environment(app=self.number)
         self.process = await asyncio.create_subprocess_exec(
             sys.executable, "-u", str(HERE / "in_app" / "lakedojo_page.py"),
             str(self.code), str(door), "streamlit" if request["streamlit"] else "page",
@@ -130,6 +135,7 @@ class App:
                 # One busy app should not slow everything down.
                 "OMP_NUM_THREADS": "2",
                 "OPENBLAS_NUM_THREADS": "2",
+                **web,
             },
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
@@ -176,6 +182,7 @@ class App:
                 size -= len(self.lines.popleft())
 
     def stop(self) -> None:
+        web_door.forget(self.web_key)
         if self.process:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(self.process.pid, signal.SIGKILL)
@@ -435,6 +442,11 @@ async def main() -> None:
     door = PLACE / "apps.sock"
     door.unlink(missing_ok=True)
     os.umask(0o077)
+    # The web server makes its socket in here. Apps can't look inside.
+    web_door.socket.parent.mkdir(exist_ok=True)
+    if SEPARATE_USERS:
+        os.chown(web_door.socket.parent, SERVER_UID, -1)
+    await web_door.open()
     server = await asyncio.start_unix_server(handle, str(door), limit=16 * 2**20)
     if SEPARATE_USERS:
         os.chown(door, SERVER_UID, -1)

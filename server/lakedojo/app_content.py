@@ -18,6 +18,9 @@ class AppFile(BaseModel):
 
 class AppContent(BaseModel):
     files: Annotated[list[AppFile], Field(max_length=MAX_FILES)]
+    internet: bool = False
+    """Whether it may use the sites that an admin allows apps. Like the files, it counts after a deploy, so
+    whoever deploys an app with their access to tables has seen it."""
 
     @model_validator(mode="after")
     def names_differ(self):
@@ -28,6 +31,10 @@ class AppContent(BaseModel):
 
     def text(self, name: str) -> str | None:
         return next((file.text for file in self.files if file.name == name), None)
+
+    def to_save(self) -> str:
+        """Exactly as the page writes it, so that an app doesn't look changed when it isn't."""
+        return self.model_dump_json(exclude=None if self.internet else {"internet"})
 
     @property
     def needs_scripts(self) -> bool:
@@ -46,17 +53,19 @@ class AppContent(BaseModel):
 
 def in_git(content: str) -> str:
     """One readable file: each line of the app's files is a line here too."""
-    files = AppContent.model_validate_json(content).files
-    shown = {"files": [{"name": file.name, "lines": file.text.split("\n")} for file in files]}
+    app = AppContent.model_validate_json(content)
+    shown = {"files": [{"name": file.name, "lines": file.text.split("\n")} for file in app.files]}
+    if app.internet:
+        shown["internet"] = True
     return json.dumps(shown, indent=1, ensure_ascii=False) + "\n"
 
 
 def from_git(text: str) -> str:
     """Raises a ValueError when it isn't an app."""
     try:
-        files = [
-            {"name": file["name"], "text": "\n".join(file["lines"])} for file in json.loads(text)["files"]
-        ]
+        app = json.loads(text)
+        files = [{"name": file["name"], "text": "\n".join(file["lines"])} for file in app["files"]]
+        internet = app.get("internet", False)
     except (KeyError, TypeError):
         raise ValueError("not an app") from None
-    return AppContent.model_validate({"files": files}).model_dump_json()
+    return AppContent.model_validate({"files": files, "internet": internet}).to_save()

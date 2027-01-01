@@ -113,6 +113,7 @@ class CellRuns(LiveRuns[CellRun]):
             for_job=run.for_job,
             minutes=run.minutes,
             agreed=ANY if run.for_job else new.agreed,
+            source="job" if run.for_job else "notebook",
         )
         data = result.pop("data", None)
         if result["status"] != "done":

@@ -45,6 +45,7 @@ LOCKED = {
     "git_folders": ["token"],
     "mail_settings": ["password"],
     "shifu_settings": ["claude_key", "other_key"],
+    "sso": ["client_secret"],
 }
 
 Tell = Callable[[str, int, int], None]

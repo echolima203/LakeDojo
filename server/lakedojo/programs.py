@@ -113,7 +113,7 @@ def run_sql(new: SqlRequest, user: Program, request: Request):
         except LakeError:
             pass  # Said below, in the same way as always.
     result = run_and_record(
-        request.app.state, user, uuid.uuid4(), new.sql, values=new.values, agreed=new.questions
+        request.app.state, user, uuid.uuid4(), new.sql, values=new.values, agreed=new.questions, source="api"
     )
     return {
         key: result[key] for key in ("status", "error", "columns", "rows", "row_count", "more", "seconds")

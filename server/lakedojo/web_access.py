@@ -1,6 +1,6 @@
-"""Lets Python in notebooks call web addresses, as far as an admin allows it.
+"""Lets Python in notebooks and apps call web addresses, as far as an admin allows it.
 
-Notebooks have no network. What they ask of the web comes through a socket to this server, which
+Notebooks and apps have no network. What they ask of the web comes through a socket to this server, which
 works as a proxy: it checks the name of the site and passes the bytes on. With https it can't read
 them. Whatever an admin allows, addresses that are not on the public internet stay closed, because
 LakeDojo's own services and the rest of a company's network are there.
@@ -27,6 +27,7 @@ from psycopg import Connection
 from pydantic import BaseModel, Field
 
 from .api import Admin, Db
+from .app_content import AppContent
 
 router = APIRouter(prefix="/api/web-access")
 
@@ -34,7 +35,7 @@ MAX_HEAD = 64 * 1024
 CONNECT_SECONDS = 15
 IDLE_SECONDS = 300
 AT_ONCE = 32
-"""How many calls of one person go on at the same time."""
+"""How many calls of one person, or of one app, go on at the same time."""
 MAX_BLOCKED = 5
 AI_CALL = "POST http://ai.lakedojo/ask "
 """ai_query in notebooks/lakedojo_notebook.py comes the same way, but it goes no further than here."""
@@ -43,7 +44,14 @@ NAME = re.compile(r"(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-
 # Public by its number, but inside Azure it answers questions about the machine.
 CLOSED = {ipaddress.ip_address("168.63.129.16")}
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
-OFF = "An admin has turned off web addresses for notebooks."
+Kind = Literal["notebooks", "apps"]
+COLUMNS = {"notebooks": "allow, listed", "apps": "apps_allow AS allow, apps_listed AS listed"}
+OFF = {
+    "notebooks": "An admin has turned off web addresses for notebooks.",
+    "apps": "An admin has turned off web addresses for apps.",
+}
+
+SWITCHED_OFF = "This app has no internet access. Turn on Internet access above its files and deploy it again."
 
 log = logging.getLogger("lakedojo")
 
@@ -76,40 +84,77 @@ class NewSite(BaseModel):
     site: Site
 
 
-def read_settings(db: Connection) -> dict:
-    return db.execute("SELECT allow, listed FROM web_access").fetchone()
+def read_settings(db: Connection, kind: Kind = "notebooks") -> dict:
+    return db.execute(f"SELECT {COLUMNS[kind]} FROM web_access").fetchone()
 
 
 @router.get("/settings")
-def show_settings(_: Admin, db: Db):
-    return read_settings(db)
+def show_settings(_: Admin, db: Db, kind: Kind = "notebooks"):
+    return read_settings(db, kind)
 
 
 @router.put("/settings")
-def change_settings(new: WebSettings, _: Admin, db: Db):
+def change_settings(new: WebSettings, _: Admin, db: Db, kind: Kind = "notebooks"):
+    before = "apps_" if kind == "apps" else ""
     return db.execute(
-        "UPDATE web_access SET allow = %s, listed = %s RETURNING allow, listed",
+        f"UPDATE web_access SET {before}allow = %s, {before}listed = %s RETURNING {COLUMNS[kind]}",
         [new.allow, sorted({site_name(one) for one in new.listed})],
     ).fetchone()
 
 
 @router.post("/sites")
-def allow_site(new: NewSite, _: Admin, db: Db):
-    """Adds one site to the list, from the message under a cell."""
+def allow_site(new: NewSite, _: Admin, db: Db, kind: Kind = "notebooks"):
+    """Adds one site to the list, from the message under a cell or in the log of an app."""
+    before = "apps_" if kind == "apps" else ""
     settings = db.execute(
-        """UPDATE web_access SET listed = ARRAY(SELECT DISTINCT unnest(listed || %s::text) ORDER BY 1)
-           WHERE allow <> 'none' RETURNING allow, listed""",
+        f"""UPDATE web_access
+            SET {before}listed = ARRAY(SELECT DISTINCT unnest({before}listed || %s::text) ORDER BY 1)
+            WHERE {before}allow <> 'none' RETURNING {COLUMNS[kind]}""",
         [site_name(new.site)],
     ).fetchone()
     if not settings:
-        raise HTTPException(409, f"{OFF} Change that on the page “Packages and web”.")
+        raise HTTPException(409, f"{OFF[kind]} Change that on the page “Packages and web”.")
     return settings
+
+
+def read_for_app(db: Connection, app: int) -> dict:
+    """What one app may use: nothing, unless it was deployed with internet access."""
+    row = db.execute("SELECT content FROM deployments WHERE item_id = %s", [app]).fetchone()
+    if not row or not AppContent.model_validate_json(row["content"]).internet:
+        return {"allow": "off", "listed": []}
+    return read_settings(db, "apps")
+
+
+def page_sources(db: Connection, app: int) -> str:
+    """The sites that the page of an app may use in the browser, for its Content-Security-Policy. Only
+    with encryption, and without a port, because the names say nothing about other ports."""
+    settings = read_for_app(db, app)
+    if settings["allow"] in ("off", "none"):
+        return ""
+    if settings["allow"] == "all":
+        return "https: wss:"
+    return " ".join(f"https://{site} wss://{site}" for site in settings["listed"])
+
+
+def apps_for_shifu(db: Connection) -> str:
+    switch = "Each app needs its switch “Internet access” for that, which the person finds above its files."
+    settings = read_settings(db, "apps")
+    if settings["allow"] == "none":
+        return f"{OFF['apps']} So neither an app nor its page can use anything from the web."
+    if settings["allow"] == "all":
+        return "Apps, and their pages in the browser, can use every public web address. " + switch
+    names = ", ".join(settings["listed"]) or "none yet"
+    return (
+        f"Apps, and their pages in the browser, can only use the sites that are allowed for apps: {names}. "
+        "For another site, say that an admin has to allow it for apps on the page “Packages and web”. "
+        + switch
+    )
 
 
 def for_shifu(db: Connection) -> str:
     settings = read_settings(db)
     if settings["allow"] == "none":
-        return f"{OFF} So Python in a notebook can't call any web address."
+        return f"{OFF['notebooks']} So Python in a notebook can't call any web address."
     if settings["allow"] == "all":
         return "Python in a notebook can call every public web address."
     names = ", ".join(settings["listed"]) or "none yet"
@@ -122,6 +167,12 @@ def for_shifu(db: Connection) -> str:
 
 def is_listed(name: str, listed: list[str]) -> bool:
     return any(name == site or (site.startswith("*.") and name.endswith(site[1:])) for site in listed)
+
+
+def may_use(settings: dict, name: str) -> bool:
+    return settings["allow"] == "all" or (
+        settings["allow"] == "listed" and is_listed(name, settings["listed"])
+    )
 
 
 def is_public(address: str) -> bool:
@@ -138,13 +189,13 @@ def is_public(address: str) -> bool:
 def connect(name: str, port: int) -> socket.socket:
     """Looks the name up once and uses that answer, so that it can't change after the check."""
     if port not in (80, 443) and port < 1024:
-        raise Refused(f"Notebooks can't use port {port}.")
+        raise Refused(f"LakeDojo doesn't pass on calls to port {port}.")
     try:
         found = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         raise Refused(f"There is no site called {name}.") from None
     if not all(is_public(where[0]) for *_, where in found):
-        raise Refused(f"{name} is not on the public internet. Notebooks can't reach private networks.")
+        raise Refused(f"{name} is not on the public internet. Private networks stay closed.")
     for family, kind, protocol, _, where in found[:4]:
         there = socket.socket(family, kind, protocol)
         there.settimeout(CONNECT_SECONDS)
@@ -167,11 +218,14 @@ def read_target(line: str) -> tuple[str, str, int, str]:
 
 
 class WebDoor:
-    def __init__(self, state) -> None:
-        self.state = state
-        self.folder = Path(state.python.path).with_name("web")
-        self.blocked: dict[tuple[int, int], dict[str, None]] = {}
-        """The sites that a notebook asked for in vain, for each person and notebook."""
+    """Where the calls of notebooks come in, or those of apps. Each has its own container and socket."""
+
+    def __init__(self, state, kind: Kind = "notebooks") -> None:
+        self.state, self.kind = state, kind
+        place = state.app_box.place if kind == "apps" else Path(state.python.path).parent
+        self.folder = place / "web"
+        self.blocked: dict[tuple[int, ...], dict[str, None]] = {}
+        """The sites that were asked for in vain, for each person and notebook, or for each app."""
         self.busy: Counter[int] = Counter()
         self.lock = threading.Lock()
         self.server: socketserver.ThreadingUnixStreamServer | None = None
@@ -194,10 +248,10 @@ class WebDoor:
             door.unlink(missing_ok=True)
             self.server = Server(str(door), Handler)
         except OSError:
-            log.warning("Notebooks can't call web addresses, because the notebooks service is not there.")
+            log.warning("The service for %s is not there, so they can't call web addresses.", self.kind)
             return
         os.chmod(door, 0o600)
-        threading.Thread(target=self.server.serve_forever, daemon=True, name="web-door").start()
+        threading.Thread(target=self.server.serve_forever, daemon=True, name=f"web-door-{self.kind}").start()
 
     def close(self) -> None:
         if self.server:
@@ -211,12 +265,32 @@ class WebDoor:
             sites = list(self.blocked.pop((user, notebook), {}))
         return {"type": "blocked", "sites": sites} if sites else None
 
+    def still_blocked(self, app: int) -> list[str]:
+        """The sites that an app asked for in vain, and that an admin has not allowed since."""
+        with self.lock:
+            sites = list(self.blocked.get((app,), {}))
+        if not sites:
+            return []
+        with self.state.pool.connection() as db:
+            settings = read_settings(db, self.kind)
+        if settings["allow"] != "listed":
+            return []
+        return [site for site in sites if not is_listed(site, settings["listed"])]
+
+    def forget(self, app: int) -> None:
+        with self.lock:
+            self.blocked.pop((app,), None)
+
     def answer(self, asked: socket.socket) -> None:
-        """One call. The notebooks service says in the first line who asks. The rest is for a proxy."""
+        """One call. The other service says in the first line who asks. The rest is for a proxy."""
         asked.settimeout(30)
         who, _, data = _read_until(asked, b"\n").partition(b"\n")
         person = json.loads(who)
-        user, notebook = int(person["user"]), int(person["notebook"])
+        if self.kind == "apps":
+            place = (int(person["app"]),)
+        else:
+            place = (int(person["user"]), int(person["notebook"]))
+        user = place[0]
         data = _read_until(asked, b"\r\n\r\n", data)
         head, _, rest = data.partition(b"\r\n\r\n")
         with self.lock:
@@ -228,24 +302,24 @@ class WebDoor:
             return
         try:
             text = head.decode("latin-1")
-            if text.startswith(AI_CALL):
-                self.state.ai.from_python(asked, user, notebook, text.split("\r\n")[1:], rest)
+            if self.kind == "notebooks" and text.startswith(AI_CALL):
+                self.state.ai.from_python(asked, *place, text.split("\r\n")[1:], rest)
             else:
-                self._pass_on(asked, user, notebook, text, rest)
+                self._pass_on(asked, place, text, rest)
         finally:
             with self.lock:
                 self.busy[user] -= 1
                 if not self.busy[user]:
                     del self.busy[user]
 
-    def _pass_on(self, asked: socket.socket, user: int, notebook: int, head: str, rest: bytes) -> None:
+    def _pass_on(self, asked: socket.socket, place: tuple[int, ...], head: str, rest: bytes) -> None:
         first, *headers = head.split("\r\n")
         try:
             method, name, port, path = read_target(first)
         except ValueError:
             return _refuse(asked, 400, "LakeDojo does not understand this web address.")
         try:
-            self._check(user, notebook, name)
+            self._check(place, name)
             there = connect(name, port)
         except Refused as problem:
             return _refuse(asked, 403, str(problem))
@@ -266,12 +340,14 @@ class WebDoor:
                 there.sendall(rest)
             _carry(asked, there)
 
-    def _check(self, user: int, notebook: int, name: str) -> None:
+    def _check(self, place: tuple[int, ...], name: str) -> None:
         with self.state.pool.connection() as db:
-            settings = read_settings(db)
+            settings = read_for_app(db, *place) if self.kind == "apps" else read_settings(db)
+        if settings["allow"] == "off":
+            raise Refused(SWITCHED_OFF)
         if settings["allow"] == "none":
-            raise Refused(OFF)
-        if settings["allow"] == "all" or is_listed(name, settings["listed"]):
+            raise Refused(OFF[self.kind])
+        if may_use(settings, name):
             return
         try:
             site = site_name(name)
@@ -280,7 +356,7 @@ class WebDoor:
                 f"LakeDojo blocked {name}. Only sites with a name, such as api.example.com, can be allowed."
             ) from None
         with self.lock:
-            sites = self.blocked.setdefault((user, notebook), {})
+            sites = self.blocked.setdefault(place, {})
             if len(sites) < MAX_BLOCKED:
                 sites[site] = None
         raise Refused(f"LakeDojo blocked {name}. An admin has to allow this site first.")

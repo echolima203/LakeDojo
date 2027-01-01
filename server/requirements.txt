@@ -104,6 +104,8 @@ pydantic-core==2.50.5
     # via pydantic
 pyhdb-rs==0.7.0
     # via -r requirements.in
+pyjwt==2.15.1
+    # via -r requirements.in
 pymysql==1.2.4
     # via -r requirements.in
 python-calamine==0.11.0

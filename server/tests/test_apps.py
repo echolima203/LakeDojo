@@ -298,7 +298,7 @@ def test_mistakes(admin):
     ):
         item = new_app(admin, content)
         assert problem in deploy(admin, item, good=False)["detail"]
-        assert admin.get(f"/api/apps/{item['id']}").json() == {"deployed": None}
+        assert admin.get(f"/api/apps/{item['id']}").json()["deployed"] is None
         assert admin.post(f"/api/apps/{item['id']}/open").status_code == 409
     for wrong in (
         '{"files": [{"name": "../x", "text": ""}]}',

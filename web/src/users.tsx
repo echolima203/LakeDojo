@@ -2,6 +2,8 @@ import { UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, messageOf, type Role, type User } from "./api";
 import { PASSWORD_HINT } from "./auth";
+import { useData } from "./data";
+import type { SsoDoor } from "./sso";
 import { Dialog, Field, Form } from "./ui";
 
 const roles: { value: Role; label: string; about: string }[] = [
@@ -38,6 +40,7 @@ export function UsersPage({ me, onMeChanged }: { me: User; onMeChanged: () => vo
   const [users, setUsers] = useState<Account[]>();
   const [error, setError] = useState("");
   const [open, setOpen] = useState<"new" | Account>();
+  const sso = useData<SsoDoor>("/sso/sign-in").data?.on ?? false;
 
   const load = () =>
     api<Account[]>("/users").then(
@@ -112,18 +115,24 @@ export function UsersPage({ me, onMeChanged }: { me: User; onMeChanged: () => vo
           <Form
             submit="Add user"
             onCancel={() => setOpen(undefined)}
-            action={async (values) => saved(await api<Account>("/users", "POST", values))}
+            action={async (values) =>
+              saved(await api<Account>("/users", "POST", { ...values, password: values.password || null }))
+            }
           >
             <Field label="Name" name="name" maxLength={100} autoComplete="off" required />
             <Field label="Email" name="email" type="email" autoComplete="off" required />
             <Field
-              label="Temporary password"
+              label={sso ? "Temporary password (optional)" : "Temporary password"}
               name="password"
               type="text"
               autoComplete="off"
-              hint={`${PASSWORD_HINT} Give it to the person and ask them to change it.`}
+              hint={
+                sso
+                  ? `Leave it empty for someone who signs in with single sign-on. ${PASSWORD_HINT}`
+                  : `${PASSWORD_HINT} Give it to the person and ask them to change it.`
+              }
               minLength={10}
-              required
+              required={!sso}
             />
             <RolePicker value="viewer" workspace={me.workspace_name} />
           </Form>

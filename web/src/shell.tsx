@@ -6,10 +6,12 @@ import {
   House,
   KeyRound,
   Layers,
+  LogIn,
   LogOut,
   Mail,
   Menu,
   Package,
+  ScrollText,
   SquareCode,
   Users,
 } from "lucide-react";
@@ -156,11 +158,17 @@ export function Shell({ user, onSignedOut }: { user: User; onSignedOut: () => vo
               <NavLink to="/users">
                 <Users size={18} /> Users
               </NavLink>
+              <NavLink to="/sso">
+                <LogIn size={18} /> Single sign-on
+              </NavLink>
               <NavLink to="/workspaces">
                 <Layers size={18} /> Workspaces
               </NavLink>
               <NavLink to="/status">
                 <Activity size={18} /> Status
+              </NavLink>
+              <NavLink to="/query-log">
+                <ScrollText size={18} /> Query log
               </NavLink>
               <NavLink to="/costs">
                 <CircleDollarSign size={18} /> Costs

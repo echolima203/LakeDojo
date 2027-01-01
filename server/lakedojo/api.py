@@ -48,6 +48,8 @@ class Account(BaseModel):
 
 class NewUser(Account):
     role: Role
+    password: Password | None = None
+    """Nothing is for someone who signs in through the company, when single sign-on is on."""
 
 
 class Credentials(BaseModel):
@@ -217,13 +219,29 @@ def refuse_easy(password: str, email: str, name: str) -> None:
         raise HTTPException(422, EASY)
 
 
+def sso_is_on(db: psycopg.Connection, only: bool = False) -> bool:
+    """Whether people sign in through the company. `only`: whether that is the one way for those who
+    are no admins of LakeDojo."""
+    found = db.execute("SELECT enabled, passwords FROM sso").fetchone()
+    return found["enabled"] and (not only or found["passwords"] == "admins")
+
+
 def insert_user(db: psycopg.Connection, account: Account, admin: bool) -> dict:
-    refuse_easy(account.password, account.email, account.name)
+    if account.password is None:
+        if not sso_is_on(db):
+            raise HTTPException(422, "Enter a password.")
+    else:
+        refuse_easy(account.password, account.email, account.name)
     try:
         return db.execute(
             f"""INSERT INTO users (email, name, password_hash, role)
                 VALUES (%s, %s, %s, %s) RETURNING {USER_FIELDS}""",
-            [account.email, account.name, hash_password(account.password), "admin" if admin else "member"],
+            [
+                account.email,
+                account.name,
+                account.password and hash_password(account.password),
+                "admin" if admin else "member",
+            ],
         ).fetchone()
     except psycopg.errors.UniqueViolation:
         raise HTTPException(409, "Someone already uses this email address.") from None
@@ -265,12 +283,15 @@ def login(credentials: Credentials, db: Db, request: Request, response: Response
     if not keys:
         raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
     found = db.execute(
-        "SELECT id, password_hash FROM users WHERE lower(email) = lower(%s) AND active",
+        "SELECT id, password_hash, role FROM users WHERE lower(email) = lower(%s) AND active",
         [credentials.email],
     ).fetchone()
     if not verify_password(credentials.password, found and found["password_hash"]):
         raise HTTPException(401, "Wrong email or password.")
     right_password(throttle, keys)
+    # Admins of LakeDojo keep their passwords, so that trouble at the identity provider locks nobody out.
+    if found["role"] != "admin" and sso_is_on(db, only=True):
+        raise HTTPException(403, "Passwords are turned off here. Use the single sign-on button.")
     start_session(db, response, found["id"])
     return enter(db, request, found["id"])
 
@@ -314,6 +335,9 @@ def change_my_password(
     if not throttle.try_start(key):
         raise HTTPException(429, "Too many attempts. Wait a minute and try again.")
     stored = db.execute("SELECT password_hash FROM users WHERE id = %s", [user["id"]]).fetchone()
+    if stored["password_hash"] is None:
+        throttle.take_back(key)
+        raise HTTPException(400, "You sign in through your company, so you have no password here.")
     if not verify_password(change.current, stored["password_hash"]):
         raise HTTPException(400, "The current password is wrong.")
     throttle.succeeded(key)

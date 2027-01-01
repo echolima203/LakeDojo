@@ -117,6 +117,7 @@ class AppTables:
                 for_job=True,  # so that the person who deployed it can go on working
                 values={str(name): None if value is None else str(value) for name, value in values.items()},
                 minutes=self.state.runner.minutes,
+                source="app",
             )
         finally:
             places.release()

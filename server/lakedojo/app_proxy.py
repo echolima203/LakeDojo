@@ -28,6 +28,7 @@ from starlette.background import BackgroundTask
 from .api import COOKIE
 from .app_box import AppError
 from .security import hash_token
+from .web_access import page_sources
 
 router = APIRouter()
 
@@ -41,8 +42,9 @@ POLICY = (
     "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups "
     "allow-popups-to-escape-sandbox; "
     # The page may do what it likes with itself, but only talk to its own app.
-    "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:; "
-    "frame-ancestors 'self'; form-action 'self'"
+    # An admin can allow other sites, which come after this. See web_access.page_sources.
+    "frame-ancestors 'self'; form-action 'self'; "
+    "default-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' data: blob:"
 )
 TO_APP = {
     "accept", "accept-encoding", "accept-language", "cache-control", "content-type", "if-modified-since",
@@ -61,6 +63,8 @@ class Ticket:
     app: int
     user: dict
     session: bytes
+    sites: str
+    """What its page may use besides the app itself."""
     until: float = field(default_factory=lambda: time.monotonic() + TICKET_SECONDS)
     checked: float = field(default_factory=time.monotonic)
     page: bool = False
@@ -74,12 +78,12 @@ class Tickets:
         self.connected: Counter[int] = Counter()
         """How many pages have a connection open with each app."""
 
-    def new(self, app: int, user: dict, cookies: dict) -> str:
+    def new(self, app: int, user: dict, cookies: dict, sites: str) -> str:
         now = time.monotonic()
         for name in [name for name, one in list(self.known.items()) if one.until < now]:
             self.known.pop(name, None)
         name = secrets.token_urlsafe(24)
-        self.known[name] = Ticket(app, user, hash_token(cookies[COOKIE]))
+        self.known[name] = Ticket(app, user, hash_token(cookies[COOKIE]), sites)
         return name
 
     def forget(self, app: int) -> None:
@@ -99,6 +103,7 @@ class Tickets:
 
     def _still_allowed(self, state, ticket: Ticket) -> bool:
         with state.pool.connection() as db:
+            ticket.sites = page_sources(db, ticket.app)
             return db.execute(
                 """SELECT EXISTS (
                        SELECT FROM sessions s
@@ -138,9 +143,9 @@ def about_person(user: dict) -> dict[str, str]:
     }
 
 
-def closed(request: Request, response: Response) -> Response:
+def closed(request: Request, response: Response, sites: str = "") -> Response:
     headers = response.headers
-    headers["Content-Security-Policy"] = POLICY
+    headers["Content-Security-Policy"] = f"{POLICY} {sites}".strip()
     headers["X-Content-Type-Options"] = "nosniff"
     headers["Referrer-Policy"] = "no-referrer"
     if origin := request.headers.get("origin"):
@@ -217,7 +222,7 @@ async def pass_on(ticket: str, path: str, request: Request):
             value = f"/app/{ticket}{value}" if value.startswith("/") and value[1:2] not in "/\\" else value
         if name in FROM_APP:
             response.headers.append(name, value)
-    return closed(request, response)
+    return closed(request, response, known.sites)
 
 
 @router.websocket("/app/{ticket}/{path:path}")

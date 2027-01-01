@@ -2,6 +2,7 @@ import { CopyPlus, Pencil, Plus, Rocket, Star, Trash2, UserRoundPlus } from "luc
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { AccessDialog } from "./access";
+import { AllowSites } from "./allow-sites";
 import { api, messageOf, type User } from "./api";
 import { type AppActions, type AppFile, type Deployed, languageOf, type ProposedApp, writtenAt } from "./app-files";
 import { fullPage, sharingNote } from "./apps";
@@ -15,17 +16,26 @@ import { Dialog, ErrorText, Field, Form, ShifuFace } from "./ui";
 import { VersionsButton } from "./versions";
 import { ItemPath } from "./workspace";
 
+/** What an admin allows all apps that have internet access. */
+type Web = "all" | "listed" | "none";
+const WEB: Record<Web, string> = {
+  all: "The app can use every public site.",
+  listed: "The app can use the sites that an admin allows.",
+  none: "An admin has turned this off for all apps, so the switch does nothing now.",
+};
+
 const FIRST = ["app.py", "index.html"];
 
 export default function EditAppPage({ user }: { user: User }) {
   const { id } = useParams();
   const item = useData<SavedItem>(`/items/${id}`);
-  const about = useData<{ deployed: Deployed | null }>(`/apps/${id}`);
+  const about = useData<{ deployed: Deployed | null; web: Web }>(`/apps/${id}`);
   if (item.data && about.data) return (
       <EditApp
         key={`${id} ${item.data.version}`}
         opened={item.data}
         before={about.data.deployed}
+        web={about.data.web}
         user={user}
         onRestored={item.reload}
       />
@@ -39,16 +49,20 @@ type Open =
 function EditApp({
   opened,
   before,
+  web,
   user,
   onRestored,
 }: {
   opened: SavedItem;
   before: Deployed | null;
+  web: Web;
   user: User;
   onRestored: () => void;
 }) {
   const [item, setItem] = useState(opened);
-  const [files, setFiles] = useState<AppFile[]>(() => (JSON.parse(opened.content) as { files: AppFile[] }).files);
+  const [saved] = useState(() => JSON.parse(opened.content) as { files: AppFile[]; internet?: boolean });
+  const [files, setFiles] = useState<AppFile[]>(saved.files);
+  const [internet, setInternet] = useState(!!saved.internet);
   const [current, setCurrent] = useState(
     () => FIRST.find((name) => files.some((file) => file.name === name)) ?? files[0]?.name,
   );
@@ -56,6 +70,7 @@ function EditApp({
   const [error, setError] = useState("");
   const location = useLocation();
   const [failed, setFailed] = useState((location.state as { error?: string } | null)?.error ?? "");
+  const [blocked, setBlocked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<Open>();
   const [request, setRequest] = useState<string>();
@@ -64,7 +79,7 @@ function EditApp({
   const navigate = useNavigate();
 
   const canChange = item.access !== "read";
-  const content = JSON.stringify({ files });
+  const content = JSON.stringify(internet ? { files, internet } : { files });
   const { saveState, save, version, isSaved } = useAutosave(opened, content, canChange, setError);
   const file = files.find((one) => one.name === current) ?? files[0];
 
@@ -85,6 +100,7 @@ function EditApp({
   async function deploy() {
     setBusy(true);
     setFailed("");
+    setBlocked([]);
     try {
       await save();
       if (!isSaved()) return;
@@ -92,6 +108,11 @@ function EditApp({
       setDeployed(now.deployed);
     } catch (e) {
       setFailed(messageOf(e));
+      // It may have stopped because it could not call a site while it started.
+      api<AppLog>(`/apps/${item.id}/log`).then(
+        (log) => setBlocked(log.blocked),
+        () => {},
+      );
     } finally {
       setBusy(false);
     }
@@ -220,6 +241,7 @@ function EditApp({
       {failed && (
         <section className="card app-failed" role="alert">
           <pre className="error app-error">{failed}</pre>
+          {blocked.length > 0 && <AllowSites sites={blocked} kind="apps" />}
           <button
             onClick={() => {
               setRequest("The app could not be deployed. Fix the error");
@@ -230,6 +252,22 @@ function EditApp({
           </button>
         </section>
       )}
+
+      <label className="choice app-internet">
+        <input
+          type="checkbox"
+          checked={internet}
+          disabled={!canChange}
+          onChange={(e) => setInternet(e.target.checked)}
+        />
+        <span>
+          Internet access
+          <small className="muted">
+            {WEB[web]} {canChange && "A change counts after you deploy."}{" "}
+            {user.role === "admin" && <Link to="/packages">Choose the sites for all apps</Link>}
+          </small>
+        </span>
+      </label>
 
       <div className="title-row app-tabs">
         <div className="switch" role="group" aria-label="Files">
@@ -300,7 +338,7 @@ function EditApp({
         <AppShifu
           chatKey={`shifu-chat-${user.id}-${item.id}`}
           place={{ path: `/apps/${item.id}/edit`, name: item.name }}
-          app={() => ({ files, open: file?.name, error: failed.slice(-5_000) })}
+          app={() => ({ files, internet, open: file?.name, error: failed.slice(-5_000) })}
           actions={actions}
           request={request}
           onRequestSent={() => setRequest(undefined)}
@@ -393,17 +431,19 @@ function EditApp({
   );
 }
 
+type AppLog = { text: string; running: boolean; stored: number; most: number; blocked: string[] };
+
 const TROUBLE = "Traceback (most recent call last)";
 
 /** What the program printed, with its errors. */
 function Log({ app, onAsk }: { app: number; onAsk: (error: string) => void }) {
-  const [log, setLog] = useState<{ text: string; running: boolean; stored: number; most: number }>();
+  const [log, setLog] = useState<AppLog>();
   const [error, setError] = useState("");
   const [turn, setTurn] = useState(0);
   const [clearing, setClearing] = useState(false);
   useEffect(() => {
     if (!turn) return;
-    api<{ text: string; running: boolean; stored: number; most: number }>(`/apps/${app}/log`).then(
+    api<AppLog>(`/apps/${app}/log`).then(
       (now) => {
         setLog(now);
         setError("");
@@ -419,6 +459,7 @@ function Log({ app, onAsk }: { app: number; onAsk: (error: string) => void }) {
       {log && (
         <>
           <pre className="card">{log.text || "The app has printed nothing yet."}</pre>
+          {log.blocked.length > 0 && <AllowSites key={log.blocked.join()} sites={log.blocked} kind="apps" />}
           <p className={log.stored > log.most ? "error" : "muted"}>
             This app stores {megabytes(log.stored)} of the {megabytes(log.most)} that an app may use.
             {log.stored > log.most && " It is full and can't start until you clear what it stores."}

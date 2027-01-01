@@ -34,6 +34,7 @@ from . import (
     packages,
     presentations,
     programs,
+    query_log,
     samples,
     search,
     shifu,
@@ -42,6 +43,7 @@ from . import (
     shifu_memory,
     shifu_skills,
     shifu_test,
+    sso,
     status,
     table_changes,
     table_history,
@@ -77,6 +79,7 @@ def start(state) -> None:
     """Everything that works with the database. After a restore this runs again."""
     state.pool = open_pool()
     state.throttle = LoginThrottle()
+    state.sso_flows = sso.Flows()
     state.lake = Lake()
     state.lake.add_functions = ai_query.add_to
     state.ai = ai_query.Desk(state)
@@ -84,18 +87,20 @@ def start(state) -> None:
     state.runner = Runner(state.lake)
     state.table_lists = connections.TableLists()
     state.python = PythonCells()
-    state.web_door = web_access.WebDoor(state)
     state.downloads = packages.Downloads()
     state.cell_runs = notebooks.CellRuns(state)
     state.answers = shifu.Answers(state)
     state.uploads = Uploads()
     state.app_box = app_box.AppBox()
+    state.web_door = web_access.WebDoor(state)
+    state.app_web_door = web_access.WebDoor(state, "apps")
     migrate(state.pool)
     shifu.lock_old_key(state)
     with state.pool.connection() as db:
         db.execute(
             "UPDATE runs SET status = 'failed', error = 'LakeDojo was restarted.' WHERE status = 'running'"
         )
+        db.execute("UPDATE query_log SET status = 'failed' WHERE status = 'running'")
         db.execute(
             """UPDATE shifu_tests SET status = 'failed', error = 'LakeDojo was restarted.', ended_at = now()
                WHERE status = 'running'"""
@@ -114,10 +119,12 @@ def start(state) -> None:
     state.apps = apps.Apps(state)
     state.apps.open()
     state.web_door.open()
+    state.app_web_door.open()
 
 
 def stop(state) -> None:
     state.web_door.close()
+    state.app_web_door.close()
     state.apps.close()
     state.alerts.close()
     state.dashboard_mails.close()
@@ -185,6 +192,7 @@ async def protect(request: Request, call_next):
 
 app.add_middleware(BodyLimit, files=FILES)
 app.include_router(api.router)
+app.include_router(sso.router)
 app.include_router(catalog.router)
 app.include_router(connections.router)
 app.include_router(workspace.router)
@@ -215,6 +223,7 @@ app.include_router(trash.router)
 app.include_router(search.router)
 app.include_router(costs.router)
 app.include_router(status.router)
+app.include_router(query_log.router)
 app.include_router(programs.router)
 app.include_router(samples.router)
 app.include_router(apps.router)

@@ -233,6 +233,9 @@ def test_from_an_older_version(admin, monkeypatch):
             "shifu_ratings",
             "shifu_examples",
             "shifu_tests",
+            "query_log_switches",
+            "query_log",
+            "sso",
         ):
             del about["database"][later]
         for table, columns in about["database"].items():
@@ -251,6 +254,7 @@ def test_from_an_older_version(admin, monkeypatch):
             ("connections", ["write_schemas"]),
             ("job_steps", ["send", "connection_id"]),
             ("job_run_steps", ["rows_sent"]),
+            ("users", ["sso_subject"]),
         ):
             assert about["database"][table][-len(new) :] == new
             del about["database"][table][-len(new) :]

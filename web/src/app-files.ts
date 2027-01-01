@@ -31,7 +31,7 @@ export type AppActions = {
   undo: (proposal: ProposedApp) => (() => void) | undefined;
 };
 
-export type AskedApp = { files: AppFile[]; open?: string; error: string };
+export type AskedApp = { files: AppFile[]; internet: boolean; open?: string; error: string };
 
 const LANGUAGES: Record<string, Language> = {
   py: "python",

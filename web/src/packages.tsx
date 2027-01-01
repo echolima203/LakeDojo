@@ -6,16 +6,20 @@ import { ErrorText, Field, Form } from "./ui";
 type Settings = { allow: "all" | "listed" | "none"; listed: string[] };
 type Choices = Record<Settings["allow"], [name: string, about: string]>;
 
-/** Admins decide which Python packages people can add to their notebooks, and which sites these can call. */
+const SITES_HINT =
+  "Names, with a comma between them. Such as api.open-meteo.com, or *.example.com for everything under it";
+
+/** Admins decide which Python packages people can add to their notebooks, and which sites notebooks and apps can use. */
 export function PackagesPage() {
   const packages = useData<Settings>("/packages/settings");
   const web = useData<Settings>("/web-access/settings");
+  const apps = useData<Settings>("/web-access/settings?kind=apps");
   return (
     <>
       <div className="title-row">
         <h1>Packages and web</h1>
       </div>
-      <ErrorText>{packages.error || web.error}</ErrorText>
+      <ErrorText>{packages.error || web.error || apps.error}</ErrorText>
       {packages.data && (
         <Allowed
           path="/packages/settings"
@@ -41,7 +45,7 @@ export function PackagesPage() {
         <Allowed
           path="/web-access/settings"
           settings={web.data}
-          title="Web addresses"
+          title="Web addresses for notebooks"
           about="Python in a notebook can call an API or load a file from the web. LakeDojo passes these calls on. Private networks and LakeDojo’s own services always stay closed."
           question="What can notebooks call?"
           choices={{
@@ -53,7 +57,26 @@ export function PackagesPage() {
             none: ["Nothing", "Data can only come in through files, tables and connections."],
           }}
           label="Allowed sites"
-          hint="Names, with a comma between them. Such as api.open-meteo.com, or *.example.com for everything under it"
+          hint={SITES_HINT}
+        />
+      )}
+      {apps.data && (
+        <Allowed
+          path="/web-access/settings?kind=apps"
+          settings={apps.data}
+          title="Web addresses for apps"
+          about="Each app has its own switch for internet access, where you edit it. Here you choose which sites those apps can use. An app can then call an API or load a file from the web, and its page can use maps, fonts and scripts from there. Private networks and LakeDojo’s own services stay closed for the program of an app."
+          question="What can apps with internet access use?"
+          choices={{
+            all: [
+              "Every public site",
+              "As in Databricks. An app can then send what it reads, and what people type in it, anywhere.",
+            ],
+            listed: ["Only sites on a list", "When an app calls another site, you can allow it under Log, where you edit the app."],
+            none: ["Nothing", "Apps only have your tables and what they store themselves."],
+          }}
+          label="Allowed sites for apps"
+          hint={SITES_HINT}
         />
       )}
     </>

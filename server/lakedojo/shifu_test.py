@@ -99,7 +99,7 @@ class ShifuTests:
             self._running = None
 
     def _rows(self, user: dict, sql: str) -> list:
-        result = run_and_record(self.state, user, uuid.uuid4(), sql)
+        result = run_and_record(self.state, user, uuid.uuid4(), sql, source="shifu")
         if result["status"] != "done":
             raise ValueError(result["error"] or "It was stopped.")
         return result["rows"]

@@ -88,7 +88,9 @@ def answer(state, user: dict, item_id: int, sql: str, given: Values, refresh: bo
         # Someone else may have asked for the same while this one waited.
         if not refresh and (found := _saved(state, item_id, key)):
             return found
-        run = run_and_record(state, user, uuid.uuid4(), sql, item_id, for_job=True, values=values)
+        run = run_and_record(
+            state, user, uuid.uuid4(), sql, item_id, for_job=True, values=values, source="dashboard"
+        )
     finally:
         places.release()
     if run["status"] != "done":

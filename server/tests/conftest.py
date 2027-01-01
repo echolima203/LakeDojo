@@ -13,6 +13,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from lakedojo import sso
 from lakedojo.main import app
 from lakedojo.security import LoginThrottle
 
@@ -45,6 +46,7 @@ os.environ |= {
     "LAKEDOJO_BACKUP_FOLDER": str(folder / "backups"),
     "LAKEDOJO_GIT_ALLOW_HTTP": "true",
     "LAKEDOJO_GIT_ALLOW_INSIDE": "true",
+    "LAKEDOJO_SSO_ALLOW_HTTP": "true",
     "LAKEDOJO_JOBS_CHECK_SECONDS": "0.2",
     "LAKEDOJO_APPS": str(folder / "a"),
     "LAKEDOJO_APPS_HOME": str(folder / "apps"),
@@ -113,7 +115,12 @@ def empty(tries: int = 5) -> None:
             con.execute("UPDATE history_settings SET keep_days = NULL, tidied_at = now()")
             con.execute("UPDATE package_settings SET allow = DEFAULT, listed = DEFAULT")
             con.execute("UPDATE ai_settings SET ask_above = DEFAULT, at_most = DEFAULT")
-            con.execute("UPDATE web_access SET allow = DEFAULT, listed = DEFAULT")
+            con.execute(
+                "UPDATE web_access SET allow = DEFAULT, listed = DEFAULT, "
+                "apps_allow = DEFAULT, apps_listed = DEFAULT"
+            )
+            con.execute("DELETE FROM sso")
+            con.execute("INSERT INTO sso DEFAULT VALUES")
     except psycopg.errors.DeadlockDetected:
         if tries == 1:
             raise
@@ -131,6 +138,7 @@ def browser(server):
             lake.drop_schema(schema["name"])
     empty()
     app.state.throttle = LoginThrottle()
+    app.state.sso_flows = sso.Flows()
     return lambda: TestClient(app)
 
 

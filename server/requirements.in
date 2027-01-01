@@ -11,6 +11,7 @@ httpx2
 oracledb==26.2.0
 packaging
 psycopg[binary,pool]
+PyJWT
 pyarrow<27
 python-calamine
 python-pptx

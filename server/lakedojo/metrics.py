@@ -67,7 +67,7 @@ def try_sql(state, user: dict, sql: str, what: str = "A metric") -> tuple[list[l
     }
     if not reads:
         raise HTTPException(422, "This SQL reads no table.")
-    result = run_and_record(state, user, uuid.uuid4(), sql)
+    result = run_and_record(state, user, uuid.uuid4(), sql, source="metric")
     if result["status"] != "done":
         raise HTTPException(422, f"The SQL doesn't work: {result['error'] or 'it was stopped.'}")
     return sorted(map(list, reads)), result["rows"][0][0] if result["rows"] else None

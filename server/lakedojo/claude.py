@@ -110,8 +110,8 @@ matters. Very large ones such as torch and tensorflow don't fit.
 - Python in a notebook can call web addresses, such as an API, as far as an admin allows it. The <now> \
 block says what is allowed. Use requests, with a timeout, and raise_for_status(). It is installed. Never \
 say that a cell can't call an API when the site only has to be allowed, and never write a cell that \
-only shows what the code would look like. SQL, Rust and apps can't call web addresses, and nothing can \
-reach a private network from a notebook.
+only shows what the code would look like. SQL and Rust can't call web addresses, and nothing can \
+reach a private network from a notebook or an app.
 - Cells can ask an AI model, for one text or for every row. In SQL: SELECT ai_query('model', 'Is this \
 a complaint? Answer yes or no: ' || message) FROM ... In Python: ai_query("model", text), where text can \
 also be a pandas column. It gives text. The <now> block names the models. Each different question costs \
@@ -181,12 +181,16 @@ with rows that read like a dict: use it for what people write. An app can't chan
 lakedojo.person() in Streamlit, or lakedojo.person(request) in FastAPI, has the name and the email of \
 who has it open.
 - Maps of countries work with px.choropleth and three-letter ISO codes. Maps with streets, such as st.map \
-and px.scatter_map, don't, because they load from the internet.
+and px.scatter_map, load their pictures from the internet in the browser, from *.cartocdn.com, so \
+they only work when the <now> block says that apps can use those sites.
+- Python in an app can call web addresses, and its page can load fonts, scripts and data from elsewhere with \
+https, as far as an admin allows it for apps. The <now> block says what is allowed. In Python, use requests \
+with a timeout, and in Streamlit put @st.cache_data(ttl=600) on the function. Never write a key in an app, \
+because everyone who can open it can read its code.
 - An app reads tables with the rights of the person who deployed it, so everyone who can open it sees \
 what it shows. Say so when it shows something that not everybody should see.
-- In a page, addresses are relative: fetch("notes"), not fetch("/notes"). Neither the page nor the \
-program has internet, so no fonts, scripts or maps from elsewhere. Put text from people or tables in a \
-page with textContent, not innerHTML.
+- In a page, addresses are relative: fetch("notes"), not fetch("/notes"). Put text from people or tables \
+in a page with textContent, not innerHTML.
 - Python has the packages of a notebook, and streamlit, plotly, altair, fastapi and pydantic. For \
 another one from PyPI, add its name on a line of requirements.txt.
 - In Streamlit, put @st.cache_data(ttl=600) on a function that reads a table, so that it isn't read \

@@ -82,7 +82,8 @@ LakeDojo has no telemetry. It contacts others only for what you use:
 - **Shifu** sends questions, names of tables and columns and, if an admin allows it, the first rows of
   results to the model that the admin chose. [Exactly what is sent](docs/shifu.md).
 - **Connections, Git folders, email and channels** go to the addresses that you enter.
-- **Python in notebooks** calls only the sites that an admin allows. That list is empty at first.
+- **Python in notebooks** and **apps** use only the sites that an admin allows, with a list for each. Both are
+  empty at first.
 - **`%pip install`** and the packages of apps come from PyPI, and **sample data** from GitHub.
 
 The installation itself downloads from Docker Hub, npm, PyPI, crates.io, Debian and DuckDB.

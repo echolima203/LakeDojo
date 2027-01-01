@@ -17,10 +17,14 @@ FOR_ANYONE = {
     ("POST", "/api/login"),
     ("POST", "/api/logout"),
     ("GET", "/api/backups/progress"),
+    # What the sign-in page shows, and the way to the identity provider and back.
+    ("GET", "/api/sso/sign-in"),
+    ("GET", "/api/sso/start"),
+    ("GET", "/api/sso/callback"),
 }
 ONLY_ADMINS = re.compile(
     r"/api/(users|costs|backups(?!/progress)|packages/settings|shifu/settings|table-history/settings"
-    r"|notifications/(settings|mail|channels))"
+    r"|notifications/(settings|mail|channels)|sso(?!/(sign-in|start|callback)))"
 )
 
 

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, StringConstraints
 
+from . import query_log
 from .api import SignedIn, mine
 from .catalog import find_schema
 from .connections import remotes_for
@@ -164,7 +165,10 @@ def _read(state, user: dict, sql: str, starts: Callable[[uuid.UUID], None]) -> d
     check_rights(state, user, statement)
     try:
         starts(run_id := uuid.uuid4())
-        return state.runner.run(run_id, user["id"], statement, remotes=remotes_for(state, user, statement))
+        with query_log.logged(state, user, run_id, "shifu"):
+            return state.runner.run(
+                run_id, user["id"], statement, remotes=remotes_for(state, user, statement)
+            )
     except TooBusy as problem:
         raise LakeError(str(problem)) from None
     except Stopped:
@@ -303,7 +307,7 @@ def accept(question_id: int, change_id: str, seen: Accept, user: SignedIn, reque
         # The numbers in the warning must be true at this moment.
         if change.version() != seen.version or seen.version != change.now["version"]:
             raise HTTPException(412, "This table has changed in the meantime. Look at the new numbers first.")
-        result = run_and_record(state, user, uuid.uuid4(), change.now["sql"])
+        result = run_and_record(state, user, uuid.uuid4(), change.now["sql"], source="shifu")
         if result["status"] != "done":
             raise HTTPException(409, result["error"] or "This was stopped.")
         with suppress(duckdb.Error, LakeError):
@@ -327,7 +331,9 @@ def undo(question_id: int, change_id: str, user: SignedIn, request: Request):
             )
         try:
             if change.now["kind"] == "create_view":
-                gone = run_and_record(state, user, uuid.uuid4(), f"DROP VIEW {quote(schema)}.{quote(name)}")
+                gone = run_and_record(
+                    state, user, uuid.uuid4(), f"DROP VIEW {quote(schema)}.{quote(name)}", source="shifu"
+                )
                 if gone["status"] != "done":
                     raise LakeError(gone["error"] or "It was stopped.")
             elif change.now["kind"] == "create":

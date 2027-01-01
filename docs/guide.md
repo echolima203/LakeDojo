@@ -44,6 +44,41 @@ Sharing gives people the text, not the results: each person runs it with their
 own access to the tables. A query stops after 10 minutes, and one in a job after 24 hours; set
 `LAKEDOJO_QUERY_MINUTES` and `LAKEDOJO_JOB_HOURS` to change that.
 
+## Single sign-on
+
+People can sign in at your company's own sign-in page instead of with a password for LakeDojo. It
+works with every identity provider that speaks OpenID Connect, such as Microsoft Entra ID, Google,
+Okta and Keycloak. SAML is not supported. An admin sets it up under **Single sign-on**:
+
+1. At the identity provider, add LakeDojo as a web application. Give it the redirect address that
+   the page shows, which ends in `/api/sso/callback`. Most providers want LakeDojo to be reached over
+   HTTPS for that, except on `localhost`.
+2. Enter the issuer address, the client ID and the client secret that the provider gave you. The
+   secret is stored encrypted and never shown again.
+   - Microsoft Entra ID: `https://login.microsoftonline.com/<tenant ID>/v2.0`. Use the address of your
+     own tenant, not `common`.
+   - Google: `https://accounts.google.com`
+   - Okta: `https://<your company>.okta.com`
+3. Press **Test and turn on** and sign in at the provider yourself. Only when that works is single
+   sign-on on, so a mistake in the settings locks nobody out. A failed test says what went wrong.
+
+Who gets in:
+
+- By default only people who already have an account here. LakeDojo finds it by the email address
+  that the provider sends. Under **Users** you can then add someone without a password.
+- Or everyone whom the provider lets in, as in Databricks: LakeDojo makes an account at the first
+  sign-in, in the workspace and with the role that you choose. You can limit this to your email
+  domains. With Google, always do that, or anyone with a Google account may get in.
+- After the first sign-in an account belongs to that person at the provider, not to the address. If
+  the company later gives the address to someone else, that person does not get the account.
+
+Passwords: you choose whether everyone keeps theirs, or only the admins of LakeDojo. Admins always
+keep their passwords, so that trouble at the provider locks nobody out.
+
+Good to know: LakeDojo asks the provider only when someone signs in. Someone who left the company
+stays signed in for up to 14 days, and their API tokens keep working, until you turn their account
+off under **Users**. Signing out of LakeDojo does not sign out at the provider.
+
 ## Workspaces
 
 One LakeDojo can hold several workspaces, for teams or projects that should not see each
@@ -124,7 +159,8 @@ reply.raise_for_status()
 reply.json()["current"]
 ```
 
-An admin chooses on the page **Packages and web** what notebooks can call: only the sites on a list,
+An admin chooses on the page **Packages and web** what notebooks can call, and what
+[apps](#web-addresses-in-apps) can: only the sites on a list,
 every public site, or nothing. At first the list is empty. When a cell asks for a site that is not on it, the cell
 fails and says so, and an admin can allow that site with a button right under the cell.
 
@@ -134,7 +170,7 @@ fails and says so, and an admin can allow that site with a button right under th
   company, use a [connection](connections.md).
 - Don't write a key for an API in a cell, because everyone who can read the notebook sees it. A
   [web API connection](connections.md#web-apis) keeps it encrypted.
-- aiohttp only works with `trust_env=True`. Rust cells and apps can't call web addresses.
+- aiohttp only works with `trust_env=True`. Rust cells can't call web addresses.
 
 ### More Python packages
 
@@ -297,8 +333,8 @@ lakedojo.person().name
 
 - **An app reads tables with the rights of the person who deployed it.** So everyone who can open it sees
   what it shows, also without access to the tables. An app can't change tables.
-- An app has no internet, and its page can't load anything from elsewhere. Country maps of Plotly work
-  in Streamlit, maps with streets don't.
+- Country maps of Plotly work in Streamlit without the internet. Maps with streets need
+  [web addresses](#web-addresses-in-apps).
 - For more packages from PyPI, add a file `requirements.txt` with a name on each line. The limits of an admin
   on the page “Packages and web” count here too.
 - What an app stores is in the backups. Deploying again keeps it, and deleting the app moves it to the trash with it.
@@ -313,6 +349,27 @@ lakedojo.person().name
   `LAKEDOJO_APP_DISK_MB` in `.env`.
 - Apps run in their own container, each as its own system user. For the browser an app is another
   site, so its page can't use the account of the person who looks at it.
+
+### Web addresses in apps
+
+Each app has a switch **Internet access**, above its files where you edit it. It is off at first. Whoever may
+change the app can turn it on or off, and like a change of the files it counts after a deploy.
+
+Which sites the apps with internet access can use is for an admin to choose, on the page **Packages and web** under
+“Web addresses for apps”, apart from the choice for notebooks: only the sites on a list, every public site, or
+nothing. At first the list is empty. A change there counts at once, also for apps that run already.
+
+- **The Python of an app** can call an API or load a file, as in a [notebook](#web-addresses). When a site is
+  not allowed, the call fails and says so. The site is then under “Log” on the page where you edit the app, and
+  an admin can allow it there with a button. Private networks and LakeDojo's own services always stay closed.
+- **The page of an app** can load scripts, fonts, pictures and data from the same sites, with https. This happens in
+  the browser of the person who looks, so a blocked site only shows in the browser's console and not under “Log”.
+  Reload the app after a change.
+- Maps with streets, such as `st.map` and Plotly's `scatter_map`, need `*.cartocdn.com`.
+- An app reads tables with the rights of the person who deployed it, and it can send what it reads, and what
+  people type in it, to an allowed site. So only allow sites that you trust.
+- Don't write a key for an API in an app, because everyone who can open the app can read its code.
+  A [web API connection](connections.md#web-apis) keeps the key encrypted and gives tables that the app can read.
 
 ## Jobs
 
@@ -489,6 +546,20 @@ the earlier versions of tables and the packages that people added with `%pip ins
 Admins see on the Status page whether the database, the storage, the notebooks and the apps
 answer, how much memory and disk space is left, and what runs now. They can stop what takes too
 long there. The page shows whose a query, job, notebook or app is, but not what is in it.
+
+## Query log
+
+An admin can turn on a log of every query on the "Query log" page. It is off in a new installation. The log
+says who ran a query, when, in which workspace, from where (the SQL editor, a notebook, a dashboard, an app, a
+job, an alert, Shifu or the API), how long it took and how it ended.
+
+- **Private queries stay private.** Their SQL is never written in the log, and neither are the errors. Only the
+  SQL of a saved query that everyone in its workspace could read when it ran is there.
+- The person is the one whose rights the query used. For an app that is who deployed it, and for a job or an
+  alert its owner.
+- A dashboard that shows a saved result runs no query. Looking at a table or a view in the Catalog is not in the
+  log, and neither is what Python and Rust cells do with the data.
+- The log keeps a query for 90 days, also after an admin turns it off. It is in the backups too.
 
 ## Podman
 

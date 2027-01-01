@@ -408,7 +408,7 @@ class Answers(LiveRuns[Answer]):
         with self.state.pool.connection() as db:
             schemas = [s["name"] for s in visible_schemas(db, user) if s["access"] != "read"]
             limits = packages.for_shifu(db)
-            web = [web_access.for_shifu(db), ai_models.for_shifu(db)]
+            web = [web_access.for_shifu(db), web_access.apps_for_shifu(db), ai_models.for_shifu(db)]
         if new.tables:
             # Shifu doesn't hear of anything else then.
             schemas = [
@@ -510,7 +510,9 @@ class Answers(LiveRuns[Answer]):
                     said += " Don't try again in this answer. Tell the person plainly what doesn't work."
                 return said, worked
             if name == "propose_app":
-                proposal, said = propose_app(run.app, given)
+                with self.state.pool.connection() as db:
+                    web = web_access.read_settings(db, "apps")
+                proposal, said = propose_app(run.app, given, web)
                 if proposal:
                     run.events.append(proposal)
                 return said, proposal is not None
@@ -559,7 +561,7 @@ class Answers(LiveRuns[Answer]):
         run.events.append(event | ({"chart": chart} if chart else {}))
         if run.stop_asked:
             return "Stopped by the person.", False
-        result = run_and_record(self.state, run.user, run.sql_run, sql)
+        result = run_and_record(self.state, run.user, run.sql_run, sql, source="shifu")
         run.events.append(
             {
                 "type": "result",
@@ -625,7 +627,7 @@ class Answers(LiveRuns[Answer]):
                     if check_query(self.state, run, slide.sql).params:
                         raise LakeError("Fill in the parameters. A slide can't have any.")
                     run.sql_run = uuid.uuid4()
-                    result = run_and_record(self.state, run.user, run.sql_run, slide.sql)
+                    result = run_and_record(self.state, run.user, run.sql_run, slide.sql, source="shifu")
                     if result["status"] != "done":
                         raise LakeError(for_claude(result, run.settings["share_values"])[0])
                 check_slide(slide, result)

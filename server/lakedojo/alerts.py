@@ -155,7 +155,9 @@ class Alerts:
             if not owner:
                 raise NoValue(LEFT)
             only_reads(alert["sql"])
-            result = run_and_record(self.state, owner, uuid.uuid4(), alert["sql"], for_job=True)
+            result = run_and_record(
+                self.state, owner, uuid.uuid4(), alert["sql"], for_job=True, source="alert"
+            )
             if result["status"] != "done":
                 raise NoValue(result["error"] or "It was stopped.")
             value = pick(result, alert["column_name"])

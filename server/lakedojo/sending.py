@@ -11,6 +11,7 @@ import psycopg
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, model_validator
 
+from . import query_log
 from .catalog import Identifier, find_schema
 from .connections import Text, find_writable, open_writable
 from .lake import LakeError
@@ -73,7 +74,8 @@ def run(state, user: dict, run_id: uuid.UUID, step: dict) -> dict:
             finally:
                 running.remote = None
 
-    return read_table(state, user, run_id, (send.from_schema, send.from_table), write)
+    with query_log.logged(state, user, run_id, "job"):
+        return read_table(state, user, run_id, (send.from_schema, send.from_table), write)
 
 
 def describe(send: dict, done: dict) -> str:

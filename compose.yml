@@ -150,6 +150,9 @@ services:
       # Git folders only read repositories on the public internet. True also allows a Git server
       # on your own network, and with it every other address there.
       LAKEDOJO_GIT_ALLOW_INSIDE: ${LAKEDOJO_GIT_ALLOW_INSIDE:-false}
+      # Single sign-on only talks to an identity provider over https. True also allows http, to try
+      # one out on your own computer.
+      LAKEDOJO_SSO_ALLOW_HTTP: ${LAKEDOJO_SSO_ALLOW_HTTP:-false}
     # Lets a connection reach a database on this computer, as host.docker.internal.
     extra_hosts: ["host.docker.internal:host-gateway"]
     # Only this computer can open LakeDojo unless you change LAKEDOJO_ADDRESS.

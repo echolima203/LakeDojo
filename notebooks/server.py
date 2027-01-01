@@ -198,7 +198,7 @@ class Python(Session):
         self.packages = PACKAGES / f"{user}-{notebook}"
 
     async def _start(self) -> None:
-        self.web_key, web = web_door.environment(self.user, self.notebook)
+        self.web_key, web = web_door.environment(user=self.user, notebook=self.notebook)
         shutil.rmtree(self.packages, ignore_errors=True)
         self.packages.mkdir(mode=0o750, parents=True)
         self.packages.chmod(0o750)

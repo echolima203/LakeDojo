@@ -449,7 +449,7 @@ def make(question_id: int, presentation_id: str, user: SignedIn, request: Reques
         raise HTTPException(503, "LakeDojo is busy. Try again in a moment.")
     try:
         results, sources = read(
-            outline, lambda sql: run_and_record(state, user, uuid.uuid4(), sql, for_job=True)
+            outline, lambda sql: run_and_record(state, user, uuid.uuid4(), sql, for_job=True, source="shifu")
         )
     except LakeError as problem:
         raise HTTPException(409, str(problem)) from None

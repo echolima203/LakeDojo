@@ -28,6 +28,7 @@ from .app_content import AppContent, AppFile
 from .app_proxy import Tickets
 from .app_tables import AppTables, key_for
 from .catalog import find_schema
+from .web_access import page_sources, read_settings
 from .workspace import NewItem, Title, create_item, find_item
 
 router = APIRouter(prefix="/api/apps")
@@ -150,6 +151,7 @@ class Apps:
                            number = deployments.number + 1, deployed_at = now()""",
                     new,
                 )
+            self.state.app_web_door.forget(app)
             try:
                 self.box.stop(app)
                 self._start(app)
@@ -181,6 +183,7 @@ class Apps:
 
     def forget(self, app: int) -> None:
         """The app was deleted."""
+        self.state.app_web_door.forget(app)
         self.tickets.forget(app)
         with contextlib.suppress(AppError), self.locks[app]:
             self.box.remove(app)
@@ -247,7 +250,7 @@ def new_app(new: NewApp, user: SignedIn, request: Request):
         AppFile(name=name, text=(EXAMPLES / path).read_text())
         for name, path in TEMPLATES[new.template].items()
     ]
-    content = AppContent(files=files).model_dump_json()
+    content = AppContent(files=files).to_save()
     with state.pool.connection() as db:
         item = NewItem(kind="app", name=new.name, content=content, folder_id=new.folder_id)
         return create_item(item, user, db)
@@ -276,7 +279,7 @@ def add_co2(state, user: dict, request: Request) -> None:
 @router.get("/{app}")
 def show(app: int, user: User, db: Db):
     find_item(db, user, app, "read", kind="app")
-    return {"deployed": about(db, app)}
+    return {"deployed": about(db, app), "web": read_settings(db, "apps")["allow"]}
 
 
 class Deploy(BaseModel):
@@ -318,14 +321,14 @@ def open_app(app: int, user: SignedIn, request: Request):
     state = request.app.state
     with state.pool.connection() as db:
         item = find_item(db, user, app, "read", kind="app")
-        found = about(db, app)
+        found, sites = about(db, app), page_sources(db, app)
     if not found:
         raise HTTPException(409, "This app is not deployed yet.")
     try:
         state.apps.start(app)
     except AppError as problem:
         raise HTTPException(503, str(problem)) from None
-    ticket = state.apps.tickets.new(app, user, request.cookies)
+    ticket = state.apps.tickets.new(app, user, request.cookies, sites)
     return {"address": f"/app/{ticket}/", "name": item["name"], "deployed": found}
 
 
@@ -359,12 +362,12 @@ def clear_stored(app: int, user: SignedIn, request: Request):
 
 @router.get("/{app}/log")
 def show_log(app: int, user: SignedIn, request: Request):
-    """What the app printed, and how much it stores. The log can be data, so only for people who may
-    change the app."""
+    """What the app printed, how much it stores, and the sites that it may not call. The log can be
+    data, so only for people who may change the app."""
     state = request.app.state
     with state.pool.connection() as db:
         find_item(db, user, app, "write", kind="app")
     try:
-        return state.app_box.log(app)
+        return {**state.app_box.log(app), "blocked": state.app_web_door.still_blocked(app)}
     except AppError as problem:
         raise HTTPException(503, str(problem)) from None

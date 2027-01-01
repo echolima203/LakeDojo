@@ -18,9 +18,11 @@ import { NotebooksPage } from "./notebooks";
 import { NotificationSettingsPage } from "./notification-settings";
 import { NotificationsPage } from "./notify";
 import { PackagesPage } from "./packages";
+import { QueryLogPage } from "./query-log";
 import { SamplesPage } from "./samples";
 import { Shell } from "./shell";
 import "./style.css";
+import { SsoPage } from "./sso";
 import { StatusPage } from "./status";
 import { TokensPage } from "./tokens";
 import { TrashPage } from "./trash";
@@ -131,10 +133,12 @@ function App() {
         <Route path="/shifu/skills" element={<SkillsPage user={user} />} />
         <Route path="/shifu/:id" element={<ShifuPage user={user} />} />
         {user.role === "admin" && <Route path="/users" element={<UsersPage me={user} onMeChanged={load} />} />}
+        {user.role === "admin" && <Route path="/sso" element={<SsoPage myEmail={user.email} />} />}
         {user.admin && <Route path="/workspaces" element={<WorkspacesPage user={user} onChanged={load} />} />}
         {user.manages && <Route path="/workspaces/:id" element={<OneWorkspacePage user={user} onChanged={load} />} />}
         {user.role === "admin" && <Route path="/status" element={<StatusPage />} />}
         <Route path="/ai-models" element={<AiModelsPage user={user} />} />
+        {user.role === "admin" && <Route path="/query-log" element={<QueryLogPage user={user} />} />}
         {user.role === "admin" && <Route path="/costs" element={<CostsPage />} />}
         {user.role === "admin" && <Route path="/packages" element={<PackagesPage />} />}
         {user.role === "admin" && <Route path="/backups" element={<BackupsPage />} />}

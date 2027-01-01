@@ -383,6 +383,8 @@ pygments==2.21.1
     #   pytest
 pyhdb-rs==0.7.0
     # via -r requirements.txt
+pyjwt==2.15.1
+    # via -r requirements.txt
 pymysql==1.2.4
     # via -r requirements.txt
 pyparsing==3.3.4

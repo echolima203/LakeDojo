@@ -15,7 +15,7 @@ import psycopg
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from . import ai_query, catalog_sql, dashboard_sharing
+from . import ai_query, catalog_sql, dashboard_sharing, query_log
 from .access import LEVELS, Access, people_with_access, save_access
 from .api import Db, SignedIn, User, mine, who
 from .app_content import AppContent
@@ -419,7 +419,9 @@ def run_sql(new: NewRun, user: SignedIn, request: Request):
             find_item(db, user, new.item_id, "read")
             saved = db.execute("SELECT content FROM items WHERE id = %s", [new.item_id]).fetchone()
             item_id = new.item_id if saved["content"].strip() == new.sql.strip() else None
-    return run_and_record(state, user, new.id, new.sql, item_id, values=new.values, agreed=new.agreed)
+    return run_and_record(
+        state, user, new.id, new.sql, item_id, values=new.values, agreed=new.agreed, source="sql"
+    )
 
 
 # These make the table when it isn't there.
@@ -437,15 +439,19 @@ def run_and_record(
     values: dict[str, str | None] | None = None,
     minutes: float | None = None,
     agreed: int | None = None,
+    *,
+    source: query_log.Source,
 ) -> dict:
     """Checks the person's rights, runs the SQL and writes it in the history. `agreed`: how many questions
-    to AI models the person said yes to. Without it, the SQL can't ask any."""
+    to AI models the person said yes to. Without it, the SQL can't ask any. `source`: where it came from,
+    for the log of the admins."""
     with state.pool.connection() as db:
         try:
             db.execute(
                 "INSERT INTO runs (id, user_id, workspace_id, item_id, sql) VALUES (%s, %s, %s, %s, %s)",
                 [run_id, *mine(user), item_id, sql],
             )
+            query_log.begin(db, user, run_id, source, sql, item_id)
         except psycopg.errors.UniqueViolation:
             raise HTTPException(409, "This run was already started.") from None
 
@@ -471,6 +477,7 @@ def run_and_record(
                 "UPDATE runs SET status = %s, error = %s, row_count = %s, seconds = %s WHERE id = %s",
                 [status, error, result["row_count"], seconds, run_id],
             )
+            query_log.end(db, run_id, status, seconds)
     return {
         "id": run_id,
         "status": status,

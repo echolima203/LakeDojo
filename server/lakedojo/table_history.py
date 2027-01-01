@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from .api import Admin, Db, SignedIn, User
 from .catalog import Storage, find_schema
 from .lake import LakeError
+from .query_log import delete_old
 from .trash import empty_old
 from .who_changed import is_changing, noted
 
@@ -129,8 +130,8 @@ def change_settings(new: HistorySettings, _: Admin, db: Db):
 
 
 class Tidying:
-    """Once a day, empties the trash of what is there too long, joins the files of tables that changed a
-    lot, and deletes the versions that are too old, when an admin has set how old that is."""
+    """Once a day, empties the trash and the query log of what is there too long, joins the files of tables
+    that changed a lot, and deletes the versions that are too old, when an admin has set how old that is."""
 
     def __init__(self, state) -> None:
         self.state = state
@@ -147,6 +148,7 @@ class Tidying:
         while not self._closed.wait(self.seconds):
             try:
                 if settings := self._due():
+                    delete_old(self.state)
                     empty_old(self.state)
                     self.tidy(settings["keep_days"])
             except Exception:

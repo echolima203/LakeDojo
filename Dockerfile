@@ -66,7 +66,7 @@ FROM notebooks-${NOTEBOOKS} AS notebooks
 FROM notebooks-python AS apps
 COPY notebooks/apps-requirements.txt ./
 RUN pip install --no-cache-dir -r apps-requirements.txt && python /licenses/licences.py
-# Plotly loads the shapes for its maps from the internet, which apps don't have. lakedojo_page.py has them.
+# Plotly loads the shapes for its maps from the internet, which apps may not have. lakedojo_page.py has them.
 RUN file=$(grep -rl "https://cdn.plot.ly/un/" "$(python -c 'import streamlit; print(streamlit.__path__[0])')/static") \
     && sed -i "s|https://cdn.plot.ly/un/|_lakedojo/maps/|" $file
 COPY --chmod=755 notebooks/apps.py notebooks/keep.py ./

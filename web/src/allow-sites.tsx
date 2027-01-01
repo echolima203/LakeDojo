@@ -5,8 +5,8 @@ import { api, messageOf, type User } from "./api";
 import { useData } from "./data";
 import { ErrorText } from "./ui";
 
-/** Under a cell that asked for sites that are not allowed. An admin can allow them right here. */
-export function AllowSites({ sites }: { sites: string[] }) {
+/** Under a cell, or with an app, that asked for sites that are not allowed. An admin can allow them right here. */
+export function AllowSites({ sites, kind = "notebooks" }: { sites: string[]; kind?: "notebooks" | "apps" }) {
   const { data: user } = useData<User>("/me");
   const [allowed, setAllowed] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -15,7 +15,7 @@ export function AllowSites({ sites }: { sites: string[] }) {
   return (
     <div className="blocked-sites" role="status">
       {left.length === 0 ? (
-        <p>Allowed. Run the cell again.</p>
+        <p>{kind === "apps" ? "Allowed. Try the app again." : "Allowed. Run the cell again."}</p>
       ) : user.role !== "admin" ? (
         <p>
           <b>LakeDojo blocked {left.join(", ")}.</b> Ask an admin to allow it on the page “Packages and web”.
@@ -23,8 +23,8 @@ export function AllowSites({ sites }: { sites: string[] }) {
       ) : (
         <>
           <p>
-            <b>LakeDojo blocked {left.join(", ")}.</b> If you trust it, allow it for everyone’s notebooks. You can change
-            that under <Link to="/packages">Packages and web</Link>.
+            <b>LakeDojo blocked {left.join(", ")}.</b> If you trust it, allow it for everyone’s {kind}. You can change that
+            under <Link to="/packages">Packages and web</Link>.
           </p>
           <div className="buttons">
             {left.map((site) => (
@@ -32,7 +32,7 @@ export function AllowSites({ sites }: { sites: string[] }) {
                 key={site}
                 onClick={() => {
                   setError("");
-                  api("/web-access/sites", "POST", { site }).then(
+                  api(`/web-access/sites?kind=${kind}`, "POST", { site }).then(
                     () => setAllowed((before) => [...before, site]),
                     (e) => setError(messageOf(e)),
                   );

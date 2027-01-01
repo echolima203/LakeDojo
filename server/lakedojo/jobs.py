@@ -346,6 +346,7 @@ class Jobs:
                 for_job=True,
                 minutes=self.state.runner.job_minutes,
                 agreed=ANY,
+                source="job",
             )
         finally:
             run.query = None
